@@ -26,6 +26,7 @@ window.mm = (() => {
   let dragCancelled = false;     // Esc / right-click during a drag
   let suppressContext = false;   // swallow the context menu after a right-click cancel
   let askBox = null;             // the "Ask anything" popup, when open
+  let pendingNav = null;         // a navigation letter that's also a mode key: acted on at release (see keydown)
   const vanishing = new Set();   // anchor ids hidden optimistically while the server catches up
 
   const MODIFIERS = { Shift: "Shift", Control: "Control", Alt: "Alt", Meta: "Meta" };
@@ -202,6 +203,10 @@ window.mm = (() => {
     toast("Highlight cancelled");
   }
 
+  function isModeKey(name) {
+    return Object.values(hotkeys).some(b => (b || "").split("+").includes(name));
+  }
+
   function activeModes(ev) {
     // Held keys from keydown tracking, plus the modifier flags on the mouse event itself
     // (covers keys pressed before the window had focus).
@@ -244,7 +249,7 @@ window.mm = (() => {
         + `<div class="mm-tip-foot">release to unpack</div>`;
     } else {
       t.innerHTML = `<div class="mm-tip-mode"><span class="g">◉</span><b>Unpack</b><span class="d">release to explain simply</span></div>`
-        + `<div class="mm-tip-keys">${Object.entries(hotkeys).map(([m, b]) => `<span><kbd>${prettyBinding(b)}</kbd> ${modeInfo[m]?.label ?? m}</span>`).join("")}</div>`;
+        + `<div class="mm-tip-keys">${Object.entries(hotkeys).slice(0, 9).map(([m, b]) => `<span><kbd>${prettyBinding(b)}</kbd> ${modeInfo[m]?.label ?? m}</span>`).join("")}${Object.keys(hotkeys).length > 9 ? `<span>+${Object.keys(hotkeys).length - 9} more</span>` : ""}</div>`;
     }
     t.style.left = Math.min(x + 18, window.innerWidth - 280) + "px";
     t.style.top = Math.min(y + 20, window.innerHeight - 120) + "px";
@@ -485,6 +490,12 @@ window.mm = (() => {
         cancelRecent(true); e.preventDefault(); return;
       }
       if (!isEditable(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey && !downInPassage) {
+        // A key that's also bound to a highlight mode (e.g. Z = Big picture) can't act on press: the user may be
+        // about to hold it while dragging. So its navigation runs at release, unless a highlight began meanwhile.
+        if (isModeKey(keyName(e))) {
+          if (!e.repeat) pendingNav = { name: keyName(e), key: e.key };
+          return;
+        }
         if (handleNavKey(e)) e.preventDefault();
       }
     }, true);
@@ -492,6 +503,11 @@ window.mm = (() => {
     window.addEventListener("keyup", e => {
       held.delete(keyName(e));
       if (askBox) { unlockAskWhenReleased(); return; }
+      if (pendingNav && pendingNav.name === keyName(e)) {
+        const nav = pendingNav;
+        pendingNav = null;
+        if (!isEditable(e.target) && !downInPassage) handleNavKey({ key: nav.key });
+      }
       if (e.key === "Alt" && !isEditable(e.target)) e.preventDefault();
       if (downInPassage) showModeTip(lastMouse.x, lastMouse.y);
     }, true);
@@ -510,6 +526,7 @@ window.mm = (() => {
       dragCancelled = false;
       const body = e.target.closest?.("[data-block]");
       downInPassage = body ? body.closest("[data-passage]") : null;
+      if (downInPassage) pendingNav = null; // the held letter is choosing a mode, not navigating
       // Shift is a highlight key: don't let Shift+press extend some stale selection.
       if (downInPassage && e.shiftKey) window.getSelection()?.removeAllRanges();
     });

@@ -26,13 +26,15 @@ To run it as a Windows service (published Release build on http://localhost:5217
 | hold **Ctrl+Shift** | …restated in fewer / different words |
 | hold **E** | …its origin: why is it called this? (etymology, acronym expansion, eponym) |
 | hold **Q** | Ask anything: a popup takes your own question about the phrase (combines with other modes) |
+| hold **A** · **I** · **S** · **N** · **C** · **P** | Analogy · in My terms (your field) · Step by step · decode Notation · In code · Prerequisites |
+| hold **Z** · **V** · **W** · **G** · **R** | Big picture (zoom out) · Contrast (vs. what it's confused with) · Why it matters · Pitfalls · Precise |
 | **Esc** or **right-click** while still dragging | Abandon the highlight; nothing is sent |
 | **Esc**, **Ctrl+C**, or the ✕ cancel chip (first 6 s) | Undo an accidental unpack (Ctrl+C also copies the text) |
 | click a highlighted phrase | Fold / unfold its card |
 
 Modes are data, editable in Settings → Highlight modes: each is a guidance snippet for the unpacker plus a name, glyph, description and key. Edit the built-ins (with reset), add your own (they work with keys, chords and every card's ＋ menu), reorder, or disable them. Bindings: any key works (not just modifiers), and held bindings combine (Shift+Alt = illustrated example). A chord beats its parts.
 
-Each card has tabs (several takes on the same phrase), **＋** for another mode, **?** to type your own question about the phrase, **✓** to mark it understood, **⤢** to zoom in with a breadcrumb trail, and ↻ / ✕. Keyboard: `↑/↓` (or `j/k`) move between cards, `←/→` fold/unfold, `Enter` toggles, `z` zooms, `g` marks understood, `/` focuses the composer.
+Each card has tabs (several takes on the same phrase), **＋** for another mode, **?** to type your own question about the phrase, **✓** to mark it understood, **⤢** to zoom in with a breadcrumb trail, and ↻ / ✕. Keyboard: `↑/↓` (or `j/k`) move between cards, `←/→` fold/unfold, `Enter` toggles, `z` zooms, `g` marks understood, `/` focuses the composer. A letter that is also a mode key acts when tapped (on release); held while dragging, it picks the mode.
 
 Per answer: **Re-fold** (rewrite the answer weaving in everything you unpacked), **Quiz me** (three understanding checks), **Export** / **Save to library** (Markdown study notes), plus the **Doll map** side panel showing every tree with explored/understood status.
 

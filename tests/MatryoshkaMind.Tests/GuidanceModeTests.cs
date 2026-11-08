@@ -32,10 +32,49 @@ public class GuidanceModeTests
     [Fact]
     public void Defaults_cover_the_previous_built_ins()
     {
-        Assert.Equal(["illustrate", "brief", "example", "restate", "etymology", GuidanceModes.AskId], GuidanceModes.Defaults.Select(d => d.Id));
+        var ids = GuidanceModes.Defaults.Select(d => d.Id).ToList();
+        foreach (var original in new[] { "illustrate", "brief", "example", "restate", "etymology", GuidanceModes.AskId })
+            Assert.Contains(original, ids);
+        Assert.Equal(GuidanceModes.AskId, ids[^1]);
+        Assert.Equal(17, ids.Count);
         Assert.All(GuidanceModes.Defaults, d => Assert.True(d.IsBuiltIn));
         Assert.False(GuidanceModes.Default("restate")!.AddToGlossary);
         Assert.StartsWith("c-", GuidanceModes.NewId());
+    }
+
+    [Fact]
+    public void Default_keys_are_unique_and_every_mode_but_ask_has_guidance()
+    {
+        var keys = GuidanceModes.Defaults.Select(d => d.Hotkey).Where(k => k.Length > 0).ToList();
+        Assert.Equal(keys.Count, keys.Distinct().Count());
+        Assert.All(GuidanceModes.Defaults.Where(d => !d.IsAsk), d =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(d.Guidance), d.Id);
+            Assert.True(d.Guidance.Length <= GuidanceModes.MaxGuidanceLength, d.Id);
+            Assert.InRange(d.Glyph.Length, 1, 3);
+            Assert.True(d.Enabled, d.Id);
+        });
+    }
+
+    [Fact]
+    public void Migration_slots_new_built_ins_in_default_order_without_stealing_keys()
+    {
+        // A settings file from before the new modes, with a custom mode already holding A.
+        var s = new AppSettings
+        {
+            Modes = GuidanceModes.Defaults.Where(d => d.Id is "illustrate" or "brief" or "example" or "restate" or "etymology" or GuidanceModes.AskId)
+                .Select(d => d.Clone()).ToList(),
+        };
+        s.Modes.Insert(5, new GuidanceMode { Id = "c-mine01", Name = "Mine", Hotkey = "KeyA", Guidance = "x" });
+
+        Assert.True(SettingsService.MigrateModes(s));
+        Assert.Equal(18, s.Modes.Count);
+        Assert.Equal(GuidanceModes.AskId, s.Modes[^1].Id);
+        Assert.Equal("", s.Modes.Single(m => m.Id == "analogy").Hotkey);            // A was taken by the custom mode
+        Assert.Equal("KeyZ", s.Modes.Single(m => m.Id == "bigpicture").Hotkey);
+        var builtInOrder = s.Modes.Where(m => m.IsBuiltIn).Select(m => m.Id).ToList();
+        Assert.Equal(GuidanceModes.Defaults.Select(d => d.Id), builtInOrder);           // defaults keep their relative order
+        Assert.False(SettingsService.MigrateModes(s));
     }
 
     [Fact]

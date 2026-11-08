@@ -64,15 +64,81 @@ public static class GuidanceModes
         },
         new()
         {
+            Id = "analogy", Name = "Analogy", Glyph = "≈", Hotkey = "KeyA",
+            Description = "An everyday analogy — and where it breaks",
+            Guidance = "Explain the highlighted phrase through one vivid everyday analogy (kitchens, traffic, sports, households, money). State the analogy first, then say exactly where it holds and where it breaks down. 1–2 short paragraphs.",
+        },
+        new()
+        {
+            Id = "myterms", Name = "My terms", Glyph = "⌂", Hotkey = "KeyI",
+            Description = "Compared with things from your own field",
+            Guidance = "Explain it through an analogy or comparison drawn from the user's own field, systems and tools, as described in <about_the_user>. Map the parts explicitly (\"X here is like Y in your work\"), then say where the comparison stops holding. If there's no profile, use the closest comparison a working software professional would recognise.",
+        },
+        new()
+        {
             Id = "restate", Name = "Restate", Glyph = "↻", Hotkey = "Control+Shift", AddToGlossary = false,
             Description = "Say it again in fewer / different words",
             Guidance = "Say the highlighted part again in fewer, different, plainer words — a fresh paraphrase, as if to a friend. Add nothing new unless required for clarity.",
         },
         new()
         {
+            Id = "steps", Name = "Step by step", Glyph = "①", Hotkey = "KeyS",
+            Description = "The mechanism, one step at a time",
+            Guidance = "Explain the mechanism as a short numbered sequence of what actually happens, in order (3–7 steps, one line each), from trigger to result. Name the moving parts plainly. Add one sentence after the list only if the overall effect isn't obvious from the steps.",
+        },
+        new()
+        {
+            Id = "notation", Name = "Notation", Glyph = "∑", Hotkey = "KeyN", AddToGlossary = false,
+            Description = "Decode symbols and notation in plain words",
+            Guidance = "Decode the notation in the highlighted text symbol by symbol (token by token for code): for each symbol, letter, operator, subscript or keyword, say in plain words what it stands for here, in reading order, as a compact list. Then give one sentence reading the whole expression aloud as plain English. Don't derive or prove anything.",
+        },
+        new()
+        {
+            Id = "code", Name = "In code", Glyph = "</>", Hotkey = "KeyC",
+            Description = "A minimal code example in your stack",
+            Guidance = "Make it concrete with a minimal code snippet (at most ~20 lines) in the user's main language (from <about_the_user>; C# if unknown, or SQL where data is the point) that demonstrates the idea, followed by 1–3 sentences pointing at the lines that matter. Prefer a realistic, runnable toy over pseudo-code; no boilerplate.",
+        },
+        new()
+        {
+            Id = "prereqs", Name = "Prerequisites", Glyph = "↳", Hotkey = "KeyP",
+            Description = "What you need to know first",
+            Guidance = "List the 2–4 ideas someone must understand first to grasp this, ordered from most fundamental, each as **name** — a one-line plain explanation. Name each concept plainly so it can be highlighted and unpacked on its own. Finish with one sentence on how those pieces combine into the highlighted idea; don't otherwise explain it.",
+        },
+        new()
+        {
+            Id = "bigpicture", Name = "Big picture", Glyph = "◎", Hotkey = "KeyZ",
+            Description = "Zoom out — where this fits",
+            Guidance = "Zoom out instead of in: say where this sits in its larger field — what it is a part or kind of, what problem area it belongs to — and name the 2–4 neighbouring ideas it's usually discussed alongside, one line each on how they relate. Don't go deeper into the phrase itself.",
+        },
+        new()
+        {
+            Id = "contrast", Name = "Contrast", Glyph = "⇄", Hotkey = "KeyV",
+            Description = "Versus what it's most often confused with",
+            Guidance = "Contrast it with the one thing it's most often confused with or compared to (name it). Give the single most important difference first, then 2–3 sharper differences (a small two-column table is fine), and finish with a one-line rule of thumb for telling them apart or choosing between them.",
+        },
+        new()
+        {
+            Id = "why", Name = "Why it matters", Glyph = "★", Hotkey = "KeyW",
+            Description = "The problem it solves — why it exists",
+            Guidance = "Explain why this exists and why it matters: the problem it solves, what people did (or what goes wrong) without it, and when it's worth caring about in practice. Keep 'what it is' to a single clause; spend the words on 'why'.",
+        },
+        new()
+        {
             Id = "etymology", Name = "Origin", Glyph = "❦", Hotkey = "KeyE",
             Description = "Why is it called this? — word / name origin",
             Guidance = "Explain why it's called this — the origin of the word or phrase: its roots (language, morphemes, literal meaning), who coined it and when if known, and how the name connects to what it means now. If it's an acronym or initialism, expand it and explain each part; if it's named after a person or place, say who/what and why. 1–2 short paragraphs. If the origin is uncertain, say so rather than inventing one.",
+        },
+        new()
+        {
+            Id = "pitfalls", Name = "Pitfalls", Glyph = "⚠", Hotkey = "KeyG",
+            Description = "Common misconceptions and traps",
+            Guidance = "Name the 2–4 most common misconceptions, wrong intuitions or traps about this. For each: the mistaken belief in bold, then why it's wrong and what's actually true. Lead with the one that trips people up most.",
+        },
+        new()
+        {
+            Id = "precise", Name = "Precise", Glyph = "≡", Hotkey = "KeyR",
+            Description = "The rigorous, specialist definition",
+            Guidance = "Give the precise, rigorous version: the exact definition as a specialist would state it, including the conditions, assumptions and edge cases the simplified version glosses over. Use correct terminology (and standard notation, if any), then add one plain sentence translating it. Skip motivation.",
         },
         new()
         {

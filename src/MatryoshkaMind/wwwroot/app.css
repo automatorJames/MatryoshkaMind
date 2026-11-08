@@ -1189,6 +1189,13 @@ body.mm-dragging .mm-passage::selection { background: transparent; color: inheri
 .mm-switch input:checked + span { background: color-mix(in srgb, var(--jade) 70%, transparent); }
 .mm-switch input:checked + span::after { transform: translateX(14px); }
 
+/* many modes: keep menus and hints in bounds */
+.mm-add-menu { max-height: min(60vh, 520px); overflow-y: auto; scrollbar-width: thin; }
+.mm-hint-more { color: var(--faint); text-decoration: underline dotted; text-underline-offset: 3px; }
+.mm-hint-more:hover { color: var(--gold); }
+a.mm-key.more { text-decoration: none; color: var(--muted); }
+a.mm-key.more:hover { border-color: color-mix(in srgb, var(--gold) 40%, transparent); }
+
 /* depth paints — last, so they win over component defaults like .mm-card { --cc } */
 .c1 { --cc: var(--vermilion); }
 .c2 { --cc: var(--gold); }

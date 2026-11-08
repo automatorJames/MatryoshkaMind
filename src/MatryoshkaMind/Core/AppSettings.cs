@@ -145,12 +145,20 @@ public sealed class SettingsService
             s.Hotkeys = null;
             changed = true;
         }
-        foreach (var d in GuidanceModes.Defaults)
-            if (s.Modes.All(m => m.Id != d.Id))
-            {
-                s.Modes.Add(d.Clone());
-                changed = true;
-            }
+        // New built-ins: slot each one in where it sits in the default order (before the next default the user
+        // has), and start it unbound if its default key is already taken by one of the user's modes.
+        var defaults = GuidanceModes.Defaults;
+        for (var i = 0; i < defaults.Count; i++)
+        {
+            var d = defaults[i];
+            if (s.Modes.Any(m => m.Id == d.Id)) continue;
+            var mode = d.Clone();
+            if (mode.Hotkey.Length > 0 && s.Modes.Any(m => m.Hotkey == mode.Hotkey)) mode.Hotkey = "";
+            var next = defaults.Skip(i + 1).Select(n => s.Modes.FindIndex(m => m.Id == n.Id)).FirstOrDefault(ix => ix >= 0, -1);
+            if (next >= 0) s.Modes.Insert(next, mode);
+            else s.Modes.Add(mode);
+            changed = true;
+        }
         return changed;
     }
 }

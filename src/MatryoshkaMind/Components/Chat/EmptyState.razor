@@ -16,9 +16,14 @@
 
     <div class="mm-keys">
         <div class="mm-key"><span class="cap">drag</span><span>Unpack in simpler terms</span></div>
-        @foreach (var mode in Settings.Current.Modes.Where(m => m.Enabled && m.Hotkey.Length > 0))
+        @{ var bound = Settings.Current.Modes.Where(m => m.Enabled && m.Hotkey.Length > 0).ToList(); }
+        @foreach (var mode in bound.Take(7))
         {
             <div class="mm-key"><span class="cap">@Composer.Pretty(mode.Hotkey) + drag</span><span>@mode.Description</span></div>
+        }
+        @if (bound.Count > 7)
+        {
+            <a class="mm-key more" href="/settings"><span class="cap">+@(bound.Count - 7) more</span><span>@string.Join(" · ", bound.Skip(7).Select(m => m.Name))</span></a>
         }
         <div class="mm-key"><span class="cap">Esc</span><span>Oops — cancel the last unpack</span></div>
     </div>
