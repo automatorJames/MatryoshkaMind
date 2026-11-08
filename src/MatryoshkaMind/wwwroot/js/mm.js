@@ -372,6 +372,22 @@ window.mm = (() => {
     btn?.click();
   }
 
+  function refocus(selector) {
+    let tries = 0;
+    const tick = () => {
+      const el = document.querySelector(selector);
+      if (el) focusNav(el);
+      else if (tries++ < 20) setTimeout(tick, 40);
+    };
+    setTimeout(tick, 40);
+  }
+
+  function unfoldChip(chip) {
+    const id = chip.dataset.anchor;
+    act(chip, "toggle");
+    refocus(`.mm-card-head[data-anchor="${id}"]`);
+  }
+
   function handleNavKey(e) {
     const items = navItems();
     const cur = document.activeElement?.closest?.(".mm-nav");
@@ -386,16 +402,20 @@ window.mm = (() => {
       case "ArrowLeft":
       case "h":
         if (!cur) return false;
-        if (cur.classList.contains("mm-card-head") && !cur.closest(".mm-card").classList.contains("collapsed")) { act(cur, "toggle"); return true; }
+        if (cur.classList.contains("mm-card-head")) { const id = cur.dataset.anchor; act(cur, "toggle"); refocus(`.mm-chip[data-anchor="${id}"]`); return true; }
+        if (cur.classList.contains("mm-chip")) { focusNav(cur.parentElement?.closest(".mm-card")?.querySelector(":scope > .mm-card-head")); return true; }
         focusNav(cur.closest(".mm-card")?.parentElement?.closest(".mm-card")?.querySelector(":scope > .mm-card-head")); return true;
       case "ArrowRight":
       case "l":
         if (!cur) return false;
-        if (cur.classList.contains("mm-chip")) { const id = cur.dataset.anchor; act(cur, "toggle"); setTimeout(() => focusNav(document.querySelector(`.mm-card-head[data-anchor="${id}"]`)), 120); return true; }
+        if (cur.classList.contains("mm-chip")) { unfoldChip(cur); return true; }
         focusNav(cur.closest(".mm-card")?.querySelector(".mm-card-body .mm-nav")); return true;
       case "Enter":
         if (!cur) return false;
-        act(cur, "toggle"); return true;
+        if (cur.classList.contains("mm-chip")) { unfoldChip(cur); return true; }
+        // Folding a card replaces it with a chip: keep focus on that chip.
+        { const id = cur.dataset.anchor; act(cur, "toggle"); refocus(`.mm-chip[data-anchor="${id}"]`); }
+        return true;
       case "z": if (!cur) return false; act(cur, "zoom"); return true;
       case "g": if (!cur) return false; act(cur, "got"); return true;
       case "/": document.querySelector(".mm-composer textarea")?.focus(); return true;
@@ -443,6 +463,8 @@ window.mm = (() => {
       if (e.button !== 0) return;
       const body = e.target.closest?.("[data-block]");
       downInPassage = body ? body.closest("[data-passage]") : null;
+      // Shift is a highlight key: don't let Shift+press extend some stale selection.
+      if (downInPassage && e.shiftKey) window.getSelection()?.removeAllRanges();
     });
 
     document.addEventListener("mousemove", e => {

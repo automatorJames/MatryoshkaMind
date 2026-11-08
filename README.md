@@ -1,0 +1,47 @@
+# MatryoshkaMind
+
+A thin, opinionated wrapper around Claude Code for *understanding* things. Ask a question; when part of the answer is still dense, **drag-highlight it** and it unpacks right there, nested in place like a doll inside a doll. Keep going, as deep and as wide as you like, all at once.
+
+## Run it
+
+Prerequisites: .NET 10 SDK and Claude Code installed and signed in (`claude` on PATH; it runs on your subscription).
+
+```powershell
+dotnet run --project src/MatryoshkaMind
+# → http://localhost:5217
+```
+
+Everything is configured in the app (**Settings**), not in config files. State lives in `%LOCALAPPDATA%\MatryoshkaMind` (override with `MM_DATA_DIR`; port with `MM_PORT`).
+
+## Using it
+
+| Gesture | What happens |
+| --- | --- |
+| drag-highlight | Unpack in simpler, more fundamental terms |
+| hold **Shift** while releasing | …as an illustration |
+| hold **Ctrl** | …just the gist / a quick definition |
+| hold **Alt** | …as a concrete toy example |
+| hold **Ctrl+Shift** | …restated in fewer / different words |
+| **Esc**, **Ctrl+C**, or the ✕ cancel chip (first 6 s) | Undo an accidental unpack (Ctrl+C also copies the text) |
+| click a highlighted phrase | Fold / unfold its card |
+
+Bindings are editable in Settings → Highlight gestures; any key works (not just modifiers), and held bindings combine (Shift+Alt = illustrated example). A chord beats its parts.
+
+Each card has tabs (several takes on the same phrase), **＋** for another mode, **?** to type your own question about the phrase, **✓** to mark it understood, **⤢** to zoom in with a breadcrumb trail, and ↻ / ✕. Keyboard: `↑/↓` (or `j/k`) move between cards, `←/→` fold/unfold, `Enter` toggles, `z` zooms, `g` marks understood, `/` focuses the composer.
+
+Per answer: **Re-fold** (rewrite the answer weaving in everything you unpacked), **Quiz me** (three understanding checks), **Export** / **Save to library** (Markdown study notes), plus the **Doll map** side panel showing every tree with explored/understood status.
+
+The **Glossary** collects every short phrase you've unpacked; those terms get a dotted underline wherever they reappear (hover to recall your gist), and the model is told you already know them.
+
+## How it works
+
+- **Engine.** Every model call is a stateless `claude -p --output-format stream-json` run with a replaced system prompt (`Claude/Prompts.cs`), isolated from your Claude Code settings, hooks, and MCP servers. The app owns conversation history, so edit-and-resend and regenerate are trivial. Root answers use the root model (with web + library tools); each highlight is an independent, tool-less run on the expansion model, in parallel up to a configurable limit. The root acts as orchestrator: each new question carries a digest of what you unpacked and marked understood under earlier answers, and every expansion knows the drill-down path above it and the other phrases you've already unpacked.
+- **Rendering.** Answers are split into insertion points (top-level blocks and individual list items, `Rendering/MarkdownBlocks.cs`); a card is inserted after the block where its highlight ends. Highlights are painted with the CSS Custom Highlight API (`wwwroot/js/mm.js`), so Blazor-rendered markup is never mutated. Illustrations run in sandboxed, CSP-locked iframes.
+- **Usage bar** mirrors the terminal status line: model · effort · ctx% · cost-weighted tokens (session + this round) · 5h% ↺ · 7d% ↺ · projected weekly burn, read from Claude Code's `rate_limit_event`s.
+- **Library.** Configured folders are indexed locally (SQLite FTS5, `Library/`) for .txt/.md/.docx/.doc (and optionally text PDFs), with wildcard exclusions and secret redaction. Claude reaches it through an in-process MCP server (localhost-only, per-launch bearer token): `search_library`, `read_document`, `list_documents`, `library_overview`, and `save_note`, which can only *create* Markdown files in the `MatryoshkaMind` subfolder of the first library folder. Opt-in, budget-capped AI summaries and an editable "About me" profile (draftable from library statistics) improve recall and help MM speak in your terms.
+
+## Tests
+
+```powershell
+dotnet test
+```

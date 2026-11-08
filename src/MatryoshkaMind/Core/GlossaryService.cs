@@ -55,7 +55,7 @@ public sealed partial class GlossaryService(IDbContextFactory<MmDb> dbFactory)
             {
                 existing = new GlossaryTerm
                 {
-                    Key = key, Term = phrase.Trim().Trim('.', ',', ';', ':'), Gist = gist.Trim(),
+                    Key = key, Term = Possessive().Replace(phrase.Trim().Trim('.', ',', ';', ':'), ""), Gist = gist.Trim(),
                     SessionId = sessionId, AnchorId = anchorId,
                 };
                 db.Glossary.Add(existing);
