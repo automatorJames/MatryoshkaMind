@@ -148,6 +148,11 @@
 
     private async Task Open(LibraryDoc d)
     {
+        if (Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService())
+        {
+            await JS.InvokeVoidAsync("open", $"/library/doc/{d.Id}", "_blank");
+            return;
+        }
         try
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(d.Path) { UseShellExecute = true });

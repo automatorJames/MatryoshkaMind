@@ -50,7 +50,7 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
 
         var psi = new ProcessStartInfo
         {
-            FileName = settings.Current.ClaudeExecutable,
+            FileName = ResolveExecutable(settings.Current.ClaudeExecutable),
             WorkingDirectory = paths.WorkDir,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -131,6 +131,33 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
         }
         if (result.IsError) log.LogWarning("Claude {Purpose} failed: {Error}", req.Purpose, result.Error);
         return result;
+    }
+
+    /// <summary>
+    /// "claude" as typed in Settings → a full path. A service doesn't get the user's own PATH (only the
+    /// machine's), so also look where the native installer and npm put it.
+    /// </summary>
+    public static string ResolveExecutable(string configured)
+    {
+        if (string.IsNullOrWhiteSpace(configured)) configured = "claude";
+        if (Path.IsPathRooted(configured)) return configured;
+
+        var names = Path.HasExtension(configured) ? [configured] : new[] { configured + ".exe", configured + ".cmd", configured };
+        var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries).ToList();
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        dirs.Add(Path.Combine(home, ".local", "bin"));
+        dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"));
+        foreach (var dir in dirs)
+            foreach (var name in names)
+            {
+                try
+                {
+                    var candidate = Path.Combine(dir.Trim('"'), name);
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch (ArgumentException) { /* malformed PATH entry */ }
+            }
+        return configured; // let Process.Start report it
     }
 
     private IEnumerable<string> BuildArgs(ClaudeRequest req, string promptFile)

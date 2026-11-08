@@ -300,6 +300,12 @@
             await JS.InvokeVoidAsync("mm.toast", "That document isn't in your library anymore.");
             return;
         }
+        if (Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService())
+        {
+            // A service can't show a desktop app; the browser opens (or downloads) it instead.
+            await JS.InvokeVoidAsync("open", $"/library/doc/{doc.Id}", "_blank");
+            return;
+        }
         try
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(doc.Path) { UseShellExecute = true });

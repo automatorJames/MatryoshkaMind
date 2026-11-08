@@ -6,17 +6,29 @@ using MatryoshkaMind.Library;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting.WindowsServices;
 
-var builder = WebApplication.CreateBuilder(args);
+// As a Windows service the working directory is System32: content (wwwroot, the static-asset manifest)
+// must be found beside the exe instead.
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null,
+});
+builder.Services.AddWindowsService(o => o.ServiceName = "MatryoshkaMind"); // no-op when not a service; logs to the event log when it is
 
-// Local, single-user app: listen on loopback only.
+// Local, single-user app: loopback only. The service passes --urls; a dev run gets launchSettings' URL;
+// otherwise MM_PORT or 5217.
 var port = Environment.GetEnvironmentVariable("MM_PORT") is { Length: > 0 } p ? p : "5217";
-builder.WebHost.UseUrls($"http://localhost:{port}");
+if (string.IsNullOrEmpty(builder.Configuration["urls"]))
+    builder.WebHost.UseUrls($"http://localhost:{port}");
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents(o => o.DetailedErrors = builder.Environment.IsDevelopment());
 
-builder.Services.AddSingleton<AppPaths>();
+var paths = new AppPaths(builder.Environment.IsDevelopment());
+paths.AcquireInstanceLock();
+builder.Services.AddSingleton(paths);
 builder.Services.AddSingleton<SettingsService>();
 builder.Services.AddDbContextFactory<MmDb>((sp, o) =>
     o.UseSqlite($"Data Source={sp.GetRequiredService<AppPaths>().AppDb}"));
@@ -67,6 +79,27 @@ app.Use(async (ctx, next) =>
 app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapMcp(McpEndpoint.Route);
+
+// Library documents, opened in the browser. A service can't open Word on the user's desktop (it would start
+// invisibly in session 0), so document chips go through here instead. Only indexed documents are served, so
+// excluded files (credentials etc.) stay unreachable.
+app.MapGet("/library/doc/{id:long}", (long id, LibraryIndex index) =>
+{
+    var doc = index.Get(id);
+    if (doc is null || !File.Exists(doc.Path)) return Results.NotFound();
+    var ext = Path.GetExtension(doc.Path).ToLowerInvariant();
+    if (ext == ".pdf")
+        return Results.File(doc.Path, "application/pdf", enableRangeProcessing: true);
+    if (ext is ".docx" or ".doc")
+    {
+        var type = ext == ".docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/msword";
+        return Results.File(doc.Path, type, fileDownloadName: doc.Name);
+    }
+    // Plain text, decoded the same way the index reads it, shown as UTF-8.
+    var text = TextExtractor.PlainText(doc.Path) ?? "";
+    return Results.Text(text, "text/plain; charset=utf-8");
+});
+
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
 app.Lifetime.ApplicationStarted.Register(() =>
@@ -75,5 +108,9 @@ app.Lifetime.ApplicationStarted.Register(() =>
     var address = addresses?.FirstOrDefault() ?? $"http://localhost:{port}";
     app.Services.GetRequiredService<McpEndpoint>().Configure(address);
 });
+
+// A stop is graceful: running Claude jobs are stopped and their passages saved as "Stopped".
+app.Lifetime.ApplicationStopping.Register(() =>
+    app.Services.GetRequiredService<Engine>().ShutdownAsync(TimeSpan.FromSeconds(8)).GetAwaiter().GetResult());
 
 app.Run();

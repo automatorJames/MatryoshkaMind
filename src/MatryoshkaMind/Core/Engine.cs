@@ -44,6 +44,7 @@ public sealed partial class Engine(
     ILogger<Engine> log)
 {
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _jobs = new();
+    private readonly ConcurrentDictionary<Task, byte> _running = new();
     private readonly SlotGate _expansionSlots = new(() => settings.Current.MaxConcurrentExpansions);
 
     public bool IsRunning(Guid passageId) => _jobs.ContainsKey(passageId);
@@ -468,11 +469,25 @@ public sealed partial class Engine(
         foreach (var p in g.Passages.Values.Where(p => p.IsBusy)) Stop(p.Id);
     }
 
+    /// <summary>
+    /// Graceful shutdown (service stop): cancels every run, which kills its Claude process and saves
+    /// its passage as stopped, and waits a little for that to finish.
+    /// </summary>
+    public async Task ShutdownAsync(TimeSpan timeout)
+    {
+        foreach (var id in _jobs.Keys.ToList()) Stop(id);
+        var pending = _running.Keys.ToList();
+        if (pending.Count == 0) return;
+        log.LogInformation("Stopping {Count} running Claude job(s)…", pending.Count);
+        await Task.WhenAny(Task.WhenAll(pending), Task.Delay(timeout));
+    }
+
     private void Start(Guid passageId, Func<CancellationToken, Task> work)
     {
         var cts = new CancellationTokenSource();
         _jobs[passageId] = cts;
-        _ = Task.Run(async () =>
+        Task task = null!;
+        task = Task.Run(async () =>
         {
             try { await work(cts.Token); }
             catch (OperationCanceledException) { /* handled by StreamIntoAsync */ }
@@ -481,8 +496,10 @@ public sealed partial class Engine(
             {
                 if (_jobs.TryGetValue(passageId, out var current) && current == cts) _jobs.TryRemove(passageId, out _);
                 cts.Dispose();
+                _running.TryRemove(task, out _);
             }
         });
+        _running[task] = 0;
     }
 
     /// <summary>Streams a run into a passage, then finalizes status, usage and persistence.</summary>
