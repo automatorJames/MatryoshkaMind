@@ -1,0 +1,162 @@
+@page "/library"
+@implements IDisposable
+@inject LibraryIndex Library
+@inject LibraryIndexer Indexer
+@inject SettingsService Settings
+@inject SummaryWorker Summaries
+@inject IJSRuntime JS
+
+<PageTitle>Library · MatryoshkaMind</PageTitle>
+
+<div class="mm-page">
+    <header class="mm-page-head">
+        <h1>Library</h1>
+        <p>Your documents, indexed locally so MatryoshkaMind can find, recall, and aggregate them — and learn your vocabulary.</p>
+    </header>
+
+    @if (Settings.Current.LibraryDirectories.Count == 0 || !Settings.Current.LibraryEnabled)
+    {
+        <section class="mm-panel">
+            <p>No library folders are enabled. <a href="/settings">Add one in Settings</a>.</p>
+        </section>
+    }
+
+    <section class="mm-panel mm-lib-status">
+        <div class="mm-stat big"><b>@stats.Documents.ToString("N0")</b><span>documents</span></div>
+        <div class="mm-stat big"><b>@((stats.Characters / 1_000_000.0).ToString("0.0"))M</b><span>characters</span></div>
+        <div class="mm-stat big"><b>@stats.Summarized.ToString("N0")</b><span>AI summaries</span></div>
+        <div class="mm-stat big"><b>@stats.Errors.ToString("N0")</b><span>unreadable</span></div>
+        <div class="mm-indexer">
+            <div class="state @Indexer.State.ToString().ToLowerInvariant()">
+                @switch (Indexer.State)
+                {
+                    case IndexerState.Scanning: <span><span class="mm-spin"></span> Scanning folders… @Indexer.Seen.ToString("N0") files seen</span> break;
+                    case IndexerState.Indexing: <span><span class="mm-spin"></span> Indexing @Indexer.Processed.ToString("N0") / @Indexer.ToProcess.ToString("N0") — @Indexer.Current</span> break;
+                    case IndexerState.Disabled: <span>Library disabled</span> break;
+                    default: <span>Up to date @(Indexer.LastCompleted is { } t ? $"· last scan {t:t}" : "")</span> break;
+                }
+            </div>
+            @if (Indexer.State == IndexerState.Indexing && Indexer.ToProcess > 0)
+            {
+                <div class="mm-progressbar"><span style="width:@(Indexer.Processed * 100 / Indexer.ToProcess)%"></span></div>
+            }
+            <div class="mm-row">
+                <button class="mm-btn small ghost" @onclick="Indexer.RequestScan">Rescan now</button>
+                <span class="mm-hint">AI summaries: @Summaries.Status</span>
+            </div>
+        </div>
+    </section>
+
+    <section class="mm-panel">
+        <h2><span class="g">⌕</span>Search</h2>
+        <form class="mm-row" @onsubmit="Search">
+            <input class="grow" placeholder="Search your library (the same index MatryoshkaMind uses)…" @bind="query" />
+            <button class="mm-btn small" type="submit">Search</button>
+        </form>
+        @if (hits is not null)
+        {
+            @if (hits.Count == 0) { <p class="mm-hint">Nothing found.</p> }
+            <div class="mm-hits">
+                @foreach (var h in hits)
+                {
+                    <div class="mm-hit">
+                        <div class="mm-hit-head">
+                            <button class="mm-link-btn" @onclick="() => Open(h.Doc)">@h.Doc.Name</button>
+                            <span class="m">@h.Doc.Modified.ToString("yyyy-MM-dd") · @h.Doc.Chars.ToString("N0") chars · #@h.Doc.Id</span>
+                        </div>
+                        @if (h.Doc.Summary is { Length: > 0 } s) { <p class="sum">@s</p> }
+                        <p class="snip">@((MarkupString)Highlight(h.Snippet))</p>
+                        @if (h.Doc.Keywords is { Length: > 0 } k) { <p class="kw">@k</p> }
+                    </div>
+                }
+            </div>
+        }
+    </section>
+
+    <div class="mm-two">
+        <section class="mm-panel">
+            <h2><span class="g">❦</span>Your vocabulary</h2>
+            <p class="mm-hint">Words that characterise your library (used for your profile and the agent's overview).</p>
+            <div class="mm-cloud">
+                @foreach (var (t, i) in Library.TopCorpusTerms.Take(90).Select((t, i) => (t, i)))
+                {
+                    <span style="font-size:@(1.15 - i * 0.0055)rem; opacity:@(1 - i * 0.006)">@t</span>
+                }
+            </div>
+        </section>
+        <section class="mm-panel">
+            <h2><span class="g">▤</span>By type & folder</h2>
+            <div class="mm-bars">
+                @foreach (var (ext, n) in stats.ByType)
+                {
+                    <div class="mm-barrow"><span>@ext</span><span class="bar"><span style="width:@(stats.Documents == 0 ? 0 : n * 100 / stats.Documents)%"></span></span><b>@n.ToString("N0")</b></div>
+                }
+            </div>
+            <div class="mm-bars folders">
+                @foreach (var (f, n) in folders)
+                {
+                    <div class="mm-barrow"><span title="@f">@Prompts.Truncate(f, 30)</span><span class="bar"><span style="width:@(stats.Documents == 0 ? 0 : n * 100 / stats.Documents)%"></span></span><b>@n.ToString("N0")</b></div>
+                }
+            </div>
+        </section>
+    </div>
+
+    @if (Indexer.RecentErrors.Count > 0)
+    {
+        <section class="mm-panel">
+            <h2><span class="g">⚠</span>Couldn't read</h2>
+            <ul class="mm-errors">
+                @foreach (var e in Indexer.RecentErrors) { <li>@e</li> }
+            </ul>
+        </section>
+    }
+</div>
+
+@code {
+    private LibraryStats stats = new();
+    private List<(string folder, int count)> folders = [];
+    private string query = "";
+    private List<SearchHit>? hits;
+    private DateTime lastRefresh;
+
+    protected override void OnInitialized()
+    {
+        Refresh();
+        Indexer.Progress += OnProgress;
+    }
+
+    private void Refresh()
+    {
+        stats = Library.Stats();
+        folders = Library.Folders(12);
+        lastRefresh = DateTime.UtcNow;
+    }
+
+    private void OnProgress() => InvokeAsync(() =>
+    {
+        if (Indexer.State != IndexerState.Indexing || DateTime.UtcNow - lastRefresh > TimeSpan.FromSeconds(3)) Refresh();
+        StateHasChanged();
+    });
+
+    private void Search() => hits = string.IsNullOrWhiteSpace(query) ? null : Library.Search(query, 25);
+
+    private static string Highlight(string snippet)
+    {
+        var enc = System.Net.WebUtility.HtmlEncode(snippet.ReplaceLineEndings(" "));
+        return enc.Replace("«", "<mark>").Replace("»", "</mark>");
+    }
+
+    private async Task Open(LibraryDoc d)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(d.Path) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("mm.toast", "Couldn't open: " + ex.Message);
+        }
+    }
+
+    public void Dispose() => Indexer.Progress -= OnProgress;
+}

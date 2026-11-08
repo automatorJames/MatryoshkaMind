@@ -1,0 +1,48 @@
+@* The mascot: a little matryoshka whose top half lifts while she thinks. *@
+<svg class="doll @Mood @Class" viewBox="0 0 100 140" width="@Size" height="@(Size * 1.4)" style="--doll: @Color" aria-hidden="true">
+    <g class="doll-bottom">
+        <path d="M17 80 C 12 102, 15 124, 30 135 L 70 135 C 85 124, 88 102, 83 80 Z" fill="var(--doll)" />
+        <path d="M17 80 C 12 102, 15 124, 30 135 L 70 135 C 85 124, 88 102, 83 80 Z" fill="url(#doll-sheen)" opacity=".35" />
+        <g transform="translate(50 106)">
+            @for (var i = 0; i < 6; i++)
+            {
+                var a = i * Math.PI / 3;
+                <ellipse cx="@F(Math.Cos(a) * 10)" cy="@F(Math.Sin(a) * 10)" rx="5.2" ry="4" transform="rotate(@F(i * 60) @F(Math.Cos(a) * 10) @F(Math.Sin(a) * 10))" fill="#f3e6d8" opacity=".92" />
+            }
+            <circle r="5.5" fill="#e9b44c" />
+            <circle r="2.4" fill="#e8463a" />
+        </g>
+        <path d="M24 125 Q 50 132 76 125" stroke="#e9b44c" stroke-width="2" fill="none" opacity=".8" />
+    </g>
+    <g class="doll-top">
+        <path d="M17 80 C 17 62, 25 50, 31 44 C 22 35, 23 13, 50 7 C 77 13, 78 35, 69 44 C 75 50, 83 62, 83 80 Z" fill="var(--doll)" />
+        <path d="M17 80 L 83 80" stroke="#1a0f19" stroke-width="2.2" opacity=".55" />
+        <ellipse cx="50" cy="31" rx="16.5" ry="15.5" fill="#f8e3cf" />
+        <path d="M33.5 27 C 37 16, 63 16, 66.5 27 C 60 22.5, 40 22.5, 33.5 27 Z" fill="#3a1d2c" />
+        <g class="doll-eyes">
+            <circle cx="44" cy="32" r="1.9" fill="#2a1420" />
+            <circle cx="56" cy="32" r="1.9" fill="#2a1420" />
+        </g>
+        <circle cx="40.5" cy="37.5" r="3.1" fill="#e86fa0" opacity=".55" />
+        <circle cx="59.5" cy="37.5" r="3.1" fill="#e86fa0" opacity=".55" />
+        <path d="M46.5 40.5 Q 50 43.5 53.5 40.5" stroke="#c43b3b" stroke-width="1.5" fill="none" stroke-linecap="round" />
+        <path d="M27 53 Q 50 66 73 53" stroke="#e9b44c" stroke-width="2.6" fill="none" />
+        <circle cx="50" cy="61.5" r="2.6" fill="#e9b44c" />
+    </g>
+    <defs>
+        <linearGradient id="doll-sheen" x1="0" x2="1">
+            <stop offset="0" stop-color="#fff" stop-opacity=".0" />
+            <stop offset=".35" stop-color="#fff" stop-opacity=".55" />
+            <stop offset=".5" stop-color="#fff" stop-opacity="0" />
+        </linearGradient>
+    </defs>
+</svg>
+
+@code {
+    [Parameter] public double Size { get; set; } = 28;
+    [Parameter] public string Mood { get; set; } = "idle";
+    [Parameter] public string Color { get; set; } = "var(--vermilion)";
+    [Parameter] public string? Class { get; set; }
+
+    private static string F(double d) => d.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+}

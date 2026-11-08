@@ -1,0 +1,148 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject LibraryIndex Library
+@inject SettingsService Settings
+
+<div class="mm-composer @(Busy ? "busy" : "")">
+    @if (refs.Count > 0)
+    {
+        <div class="mm-refs">
+            @foreach (var r in refs)
+            {
+                <span class="mm-ref">❧ @r.Name <button @onclick="() => refs.Remove(r)" title="Remove">✕</button></span>
+            }
+        </div>
+    }
+    @if (mentionResults.Count > 0)
+    {
+        <div class="mm-mentions">
+            <div class="mm-mentions-head">Point MatryoshkaMind at a document</div>
+            @for (var i = 0; i < mentionResults.Count; i++)
+            {
+                var d = mentionResults[i];
+                var idx = i;
+                <button class="@(idx == mentionIndex ? "on" : "")" @onmousedown:preventDefault @onclick="() => Pick(d)">
+                    <span class="n">@d.Name</span>
+                    <span class="m">@d.Modified.ToString("yyyy-MM-dd") · @(d.Title != System.IO.Path.GetFileNameWithoutExtension(d.Name) ? Prompts.Truncate(d.Title ?? "", 60) : "")</span>
+                </button>
+            }
+        </div>
+    }
+    <div class="mm-composer-box">
+        <textarea @ref="box" rows="1" placeholder="@Placeholder"></textarea>
+        @if (Busy)
+        {
+            <button class="mm-send stop" title="Stop" @onclick="OnStop"><span>■</span></button>
+        }
+        else
+        {
+            <button class="mm-send" title="Ask (Enter)" @onclick="SendClick"><span>↑</span></button>
+        }
+    </div>
+    <div class="mm-composer-hint">
+        <span><b>drag-highlight</b> any phrase to unpack it</span>
+        @foreach (var (mode, key) in Settings.Current.Hotkeys.OrderBy(k => k.Key))
+        {
+            <span><kbd>@Pretty(key)</kbd> @ExpandModes.Label(mode).ToLowerInvariant()</span>
+        }
+        @if (Settings.Current.LibraryEnabled && Settings.Current.LibraryDirectories.Count > 0)
+        {
+            <span><kbd>@@</kbd> cite a document</span>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public bool HasTurns { get; set; }
+    [Parameter] public EventCallback<(string text, List<DocRef> refs)> OnSubmit { get; set; }
+    [Parameter] public EventCallback OnStop { get; set; }
+
+    private ElementReference box;
+    private DotNetObjectReference<Composer>? self;
+    private readonly List<DocRef> refs = [];
+    private List<LibraryDoc> mentionResults = [];
+    private int mentionIndex;
+
+    private string Placeholder => HasTurns ? "Ask a follow-up, or something new…" : "What would you like to understand?";
+
+    public static string Pretty(string binding) => string.Join(" + ", binding.Split('+').Select(k => k switch
+    {
+        "Control" => "Ctrl",
+        "Meta" => "Win",
+        _ when k.StartsWith("Key") && k.Length == 4 => k[3..],
+        _ when k.StartsWith("Digit") => k[5..],
+        _ => k,
+    }));
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            self = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("mm.initComposer", box, self);
+            await box.FocusAsync();
+        }
+    }
+
+    public async Task FocusAsync() => await box.FocusAsync();
+
+    public async Task SetTextAsync(string text) => await JS.InvokeVoidAsync("mm.setValue", box, text);
+
+    [JSInvokable]
+    public async Task Submit(string text)
+    {
+        if (Busy || string.IsNullOrWhiteSpace(text)) return;
+        var sent = refs.ToList();
+        refs.Clear();
+        await JS.InvokeVoidAsync("mm.setValue", box, "");
+        await OnSubmit.InvokeAsync((text, sent));
+        StateHasChanged();
+    }
+
+    private async Task SendClick()
+    {
+        var text = await JS.InvokeAsync<string>("mm.getValue", box);
+        await Submit(text);
+    }
+
+    [JSInvokable]
+    public async Task OnMentionQuery(string? query)
+    {
+        var s = Settings.Current;
+        mentionResults = query is null || !s.LibraryEnabled ? [] : Library.Suggest(query, 7);
+        mentionIndex = 0;
+        await JS.InvokeVoidAsync("mm.setMentionOpen", mentionResults.Count > 0);
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void MoveMention(int delta)
+    {
+        if (mentionResults.Count == 0) return;
+        mentionIndex = (mentionIndex + delta + mentionResults.Count) % mentionResults.Count;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public async Task PickMention()
+    {
+        if (mentionResults.Count > 0) await Pick(mentionResults[Math.Clamp(mentionIndex, 0, mentionResults.Count - 1)]);
+    }
+
+    private async Task Pick(LibraryDoc d)
+    {
+        if (refs.All(r => r.Id != d.Id)) refs.Add(new DocRef(d.Id, d.Name));
+        await JS.InvokeAsync<string>("mm.stripMentionToken", box);
+        mentionResults = [];
+        await JS.InvokeVoidAsync("mm.setMentionOpen", false);
+        await box.FocusAsync();
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await JS.InvokeVoidAsync("mm.setMentionOpen", false); } catch { /* circuit gone */ }
+        self?.Dispose();
+    }
+}

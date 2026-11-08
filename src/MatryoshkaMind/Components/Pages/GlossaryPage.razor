@@ -1,0 +1,104 @@
+@page "/glossary"
+@implements IDisposable
+@inject GlossaryService Glossary
+@inject SessionStore Store
+
+<PageTitle>Glossary · MatryoshkaMind</PageTitle>
+
+<div class="mm-page">
+    <header class="mm-page-head">
+        <h1>Your glossary</h1>
+        <p>Every short phrase you've unpacked, in your own words-to-remember. These get a dotted underline wherever they reappear, and MatryoshkaMind knows you already know them.</p>
+    </header>
+
+    <div class="mm-row">
+        <input class="grow" placeholder="Filter @terms.Count terms…" @bind="filter" @bind:event="oninput" />
+        <select @bind="sort">
+            <option value="az">A → Z</option>
+            <option value="recent">Most recent</option>
+            <option value="lookups">Most unpacked</option>
+        </select>
+    </div>
+
+    @if (terms.Count == 0)
+    {
+        <section class="mm-panel mm-center">
+            <Doll Size="60" Color="var(--gold)" />
+            <p>Nothing yet. Highlight a term in any answer and it'll land here.</p>
+        </section>
+    }
+
+    <div class="mm-gloss-grid">
+        @foreach (var t in Visible())
+        {
+            <article class="mm-gloss" @key="t.Id">
+                <header>
+                    <h3>@t.Term</h3>
+                    @if (t.Lookups > 1) { <span class="mm-badge" title="Unpacked @t.Lookups times">×@t.Lookups</span> }
+                </header>
+                @if (editing == t.Id)
+                {
+                    <textarea rows="3" @bind="editText"></textarea>
+                    <div class="mm-row">
+                        <button class="mm-btn small" @onclick="() => SaveEdit(t)">Save</button>
+                        <button class="mm-link-btn" @onclick="() => editing = null">cancel</button>
+                    </div>
+                }
+                else
+                {
+                    <p>@t.Gist</p>
+                }
+                <footer>
+                    <span>@t.CreatedUtc.ToLocalTime().ToString("MMM d, yyyy")</span>
+                    @if (t.SessionId is Guid sid && titles.TryGetValue(sid, out var title))
+                    {
+                        <a href="/s/@sid" title="Open the session where you learned this">in “@Prompts.Truncate(title, 28)”</a>
+                    }
+                    <span class="grow"></span>
+                    <button class="mm-icon-btn" title="Edit" @onclick="() => { editing = t.Id; editText = t.Gist; }">✎</button>
+                    <button class="mm-icon-btn" title="Forget this term" @onclick="() => Glossary.DeleteAsync(t.Id)">✕</button>
+                </footer>
+            </article>
+        }
+    </div>
+</div>
+
+@code {
+    private IReadOnlyList<GlossaryTerm> terms = [];
+    private Dictionary<Guid, string> titles = [];
+    private string filter = "", sort = "az", editText = "";
+    private Guid? editing;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Glossary.Changed += OnChanged;
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        terms = await Glossary.AllAsync();
+        titles = (await Store.ListAsync()).ToDictionary(s => s.Id, s => s.Title);
+    }
+
+    private IEnumerable<GlossaryTerm> Visible()
+    {
+        var q = terms.Where(t => filter.Length == 0 || t.Term.Contains(filter, StringComparison.OrdinalIgnoreCase) || t.Gist.Contains(filter, StringComparison.OrdinalIgnoreCase));
+        return sort switch
+        {
+            "recent" => q.OrderByDescending(t => t.UpdatedUtc),
+            "lookups" => q.OrderByDescending(t => t.Lookups).ThenBy(t => t.Term),
+            _ => q.OrderBy(t => t.Term, StringComparer.OrdinalIgnoreCase),
+        };
+    }
+
+    private async Task SaveEdit(GlossaryTerm t)
+    {
+        editing = null;
+        await Glossary.UpdateGistAsync(t.Id, editText.Trim());
+    }
+
+    private void OnChanged() => InvokeAsync(async () => { await Load(); StateHasChanged(); });
+
+    public void Dispose() => Glossary.Changed -= OnChanged;
+}

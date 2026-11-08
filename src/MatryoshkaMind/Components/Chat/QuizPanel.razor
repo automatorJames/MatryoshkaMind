@@ -1,0 +1,52 @@
+@{
+    var items = Engine.ReadQuiz(Turn);
+}
+@if (items.Count > 0 && !dismissed)
+{
+    <section class="mm-quiz">
+        <header>
+            <span class="t">Check yourself</span>
+            <span class="score">@(marks.Count(m => m.Value)) / @items.Count got it</span>
+            <button class="mm-icon-btn" title="Hide quiz" @onclick="() => dismissed = true">✕</button>
+        </header>
+        @for (var i = 0; i < items.Count; i++)
+        {
+            var idx = i;
+            var q = items[i];
+            <div class="mm-quiz-item @(revealed.Contains(idx) ? "open" : "")">
+                <div class="q"><span class="n">@(idx + 1)</span>@q.Q</div>
+                @if (revealed.Contains(idx))
+                {
+                    <div class="a">@q.A</div>
+                    <div class="mm-row">
+                        <button class="mm-pill @(marks.GetValueOrDefault(idx) ? "on" : "")" @onclick="() => marks[idx] = true">✓ I had it</button>
+                        <button class="mm-pill subtle @(marks.TryGetValue(idx, out var m) && !m ? "on" : "")" @onclick="() => marks[idx] = false">✗ Missed it</button>
+                    </div>
+                }
+                else
+                {
+                    <button class="mm-link-btn" @onclick="() => revealed.Add(idx)">Think, then reveal →</button>
+                }
+            </div>
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public Turn Turn { get; set; } = default!;
+    private readonly HashSet<int> revealed = [];
+    private readonly Dictionary<int, bool> marks = [];
+    private bool dismissed;
+    private string? lastQuiz;
+
+    protected override void OnParametersSet()
+    {
+        if (Turn.QuizJson != lastQuiz)
+        {
+            lastQuiz = Turn.QuizJson;
+            revealed.Clear();
+            marks.Clear();
+            dismissed = false;
+        }
+    }
+}

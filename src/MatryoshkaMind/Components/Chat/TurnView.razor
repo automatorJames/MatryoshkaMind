@@ -1,0 +1,162 @@
+@using System.Text.Json
+@inject IJSRuntime JS
+@inject ExportService Export
+@{
+    var answer = Ctx.Graph.Passages.GetValueOrDefault(Turn.AnswerPassageId);
+    var refold = Turn.RefoldPassageId is Guid r ? Ctx.Graph.Passages.GetValueOrDefault(r) : null;
+    var shown = Turn.ShowRefold && refold is not null ? refold : answer;
+    var all = Ctx.Graph.AnchorsInTurn(Turn).ToList();
+    var understood = all.Count(a => a.Understood);
+    var refs = Turn.DocRefsJson is { } j ? JsonSerializer.Deserialize<List<DocRef>>(j) ?? [] : [];
+    var busy = answer?.IsBusy == true || refold?.IsBusy == true;
+}
+
+<article class="mm-turn" id="turn-@Turn.Id">
+    <div class="mm-question">
+        @if (editing)
+        {
+            <textarea class="mm-edit-q" @bind="editText" rows="3"></textarea>
+            <div class="mm-row">
+                <button class="mm-btn small" @onclick="SaveEdit" disabled="@string.IsNullOrWhiteSpace(editText)">Ask again</button>
+                <button class="mm-link-btn" @onclick="() => editing = false">cancel</button>
+                <span class="mm-hint">This replaces this question's answer and everything after it.</span>
+            </div>
+        }
+        else
+        {
+            <div class="mm-q-text">@Turn.Question</div>
+            @if (refs.Count > 0)
+            {
+                <div class="mm-q-docs">
+                    @foreach (var d in refs) { <a class="mm-doc" data-doc="@d.Id" href="#">@d.Name</a> }
+                </div>
+            }
+            <button class="mm-icon-btn mm-q-edit" title="Edit & resend" @onclick="StartEdit">✎</button>
+        }
+    </div>
+
+    <div class="mm-answer">
+        <div class="mm-answer-head">
+            <Doll Size="20" Mood="@(busy ? "thinking" : "idle")" />
+            <span class="mm-answer-model">@ModelCatalog.Name(shown?.Model)</span>
+            @if (refold is not null)
+            {
+                <span class="mm-seg">
+                    <button class="@(!Turn.ShowRefold ? "on" : "")" @onclick="() => ShowRefold(false)">Original</button>
+                    <button class="@(Turn.ShowRefold ? "on" : "")" @onclick="() => ShowRefold(true)">Re-folded @if (refold.IsBusy) { <span class="mm-spin"></span> }</button>
+                </span>
+            }
+            @if (all.Count > 0)
+            {
+                <span class="mm-progress" title="@all.Count unpacked · @understood understood">
+                    <span class="bar"><span style="width:@(all.Count == 0 ? 0 : understood * 100 / all.Count)%"></span></span>
+                    @all.Count unpacked · @understood ✓
+                </span>
+            }
+        </div>
+
+        @if (shown is not null)
+        {
+            <PassageView @key="shown.Id" Passage="shown" Depth="0" />
+        }
+
+        @if (shown is { IsBusy: false })
+        {
+            <div class="mm-turn-actions">
+                <button class="mm-pill" title="Rewrite the answer so it weaves in everything you unpacked" @onclick="Refold" disabled="@(all.Count == 0)">
+                    <span class="g">⟲</span>@(refold is null ? "Re-fold" : "Re-fold again")
+                </button>
+                <button class="mm-pill" title="Three quick questions to check understanding" @onclick="Quiz" disabled="@Ctx.Engine.IsQuizzing(Turn)">
+                    <span class="g">?</span>Quiz me @if (Ctx.Engine.IsQuizzing(Turn)) { <span class="mm-spin"></span> }
+                </button>
+                <span class="mm-pill-group">
+                    <button class="mm-pill" title="Download as Markdown study notes" @onclick="Download"><span class="g">⇣</span>Export</button>
+                    <button class="mm-pill" title="Save these notes into your library's MatryoshkaMind folder" @onclick="SaveToLibrary"><span class="g">❧</span>Save to library</button>
+                </span>
+                <button class="mm-pill subtle" title="Copy answer as Markdown" @onclick="Copy"><span class="g">⧉</span>Copy</button>
+                <button class="mm-pill subtle @(confirmRegen ? "danger" : "")" title="Regenerate the answer (removes what's nested in it)" @onclick="Regenerate">
+                    <span class="g">↻</span>@(confirmRegen ? "Sure? nested dolls go too" : "Regenerate")
+                </button>
+            </div>
+        }
+
+        @if (quizError is not null)
+        {
+            <div class="mm-status err">⚠ @quizError</div>
+        }
+        <QuizPanel Turn="Turn" />
+    </div>
+</article>
+
+@code {
+    [CascadingParameter] public ChatContext Ctx { get; set; } = default!;
+    [Parameter, EditorRequired] public Turn Turn { get; set; } = default!;
+
+    private bool editing, confirmRegen;
+    private string editText = "";
+    private string? quizError;
+
+    private void StartEdit()
+    {
+        editText = Turn.Question;
+        editing = true;
+    }
+
+    private async Task SaveEdit()
+    {
+        editing = false;
+        await Ctx.Engine.EditQuestionAsync(Ctx.Graph, Turn, editText);
+    }
+
+    private async Task ShowRefold(bool on)
+    {
+        Turn.ShowRefold = on;
+        await Ctx.Engine.SaveTurnAsync(Ctx.Graph, Turn);
+    }
+
+    private Task Refold() => Ctx.Engine.RefoldAsync(Ctx.Graph, Turn);
+
+    private async Task Quiz()
+    {
+        quizError = null;
+        quizError = await Ctx.Engine.QuizAsync(Ctx.Graph, Turn);
+    }
+
+    private async Task Regenerate()
+    {
+        var hasChildren = Ctx.Graph.AnchorsOf(Turn.AnswerPassageId).Count > 0;
+        if (hasChildren && !confirmRegen)
+        {
+            confirmRegen = true;
+            _ = Task.Delay(3500).ContinueWith(_ => InvokeAsync(() => { confirmRegen = false; StateHasChanged(); }));
+            return;
+        }
+        confirmRegen = false;
+        Turn.ShowRefold = false;
+        await Ctx.Engine.RegenerateAnswerAsync(Ctx.Graph, Turn);
+    }
+
+    private string FileName => NotesService.Slug(Prompts.Truncate(Turn.Question.ReplaceLineEndings(" "), 60).TrimEnd('…')) + ".md";
+
+    private async Task Download() =>
+        await JS.InvokeVoidAsync("mm.download", FileName, Export.TurnMarkdown(Ctx.Graph, Turn));
+
+    private async Task SaveToLibrary()
+    {
+        try
+        {
+            var path = await Export.SaveToLibraryAsync(Prompts.Truncate(Turn.Question.ReplaceLineEndings(" "), 60).TrimEnd('…'), Export.TurnMarkdown(Ctx.Graph, Turn));
+            await Ctx.Toast($"Saved to {path}");
+        }
+        catch (Exception ex)
+        {
+            await Ctx.Toast("Couldn't save: " + ex.Message);
+        }
+    }
+
+    private async Task Copy()
+    {
+        var p = Turn.ShowRefold && Turn.RefoldPassageId is Guid r ? Ctx.Graph.Passages.GetValueOrDefault(r) : Ctx.Graph.Passages.GetValueOrDefault(Turn.AnswerPassageId);
+        await JS.InvokeVoidAsync("mm.copy", MarkdownBlocks.CleanForDisplay(p?.Markdown ?? ""));
+    }
+}

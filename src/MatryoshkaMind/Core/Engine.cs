@@ -1,0 +1,632 @@
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using MatryoshkaMind.Claude;
+using MatryoshkaMind.Data;
+using MatryoshkaMind.Library;
+
+namespace MatryoshkaMind.Core;
+
+public sealed record DocRef(long Id, string Name);
+
+/// <summary>What the browser reports when the user releases a highlight.</summary>
+public sealed class HighlightRequest
+{
+    public Guid PassageId { get; set; }
+    public string Text { get; set; } = "";
+    public string Context { get; set; } = "";
+    public int StartBlock { get; set; }
+    public int StartOffset { get; set; }
+    public int EndBlock { get; set; }
+    public int EndOffset { get; set; }
+    public string[] Modes { get; set; } = [];
+}
+
+public sealed record HighlightResult(Guid AnchorId, Guid PassageId, bool Started);
+
+public sealed record QuizItem(string Q, string A);
+
+/// <summary>
+/// Orchestrates every model call. Root answers run with tools on the root model; each highlight
+/// spawns an independent, tool-less expansion on the (cheaper, faster) expansion model, in parallel
+/// up to a configurable limit. Jobs run outside any UI circuit, so they survive navigation.
+/// </summary>
+public sealed partial class Engine(
+    SessionStore store,
+    ClaudeCli cli,
+    SettingsService settings,
+    GlossaryService glossary,
+    ProfileService profile,
+    ILogger<Engine> log)
+{
+    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _jobs = new();
+    private readonly SlotGate _expansionSlots = new(() => settings.Current.MaxConcurrentExpansions);
+
+    public bool IsRunning(Guid passageId) => _jobs.ContainsKey(passageId);
+
+    // ================================================================ root turns
+
+    public async Task<Turn> AskAsync(SessionGraph g, string question, IReadOnlyList<DocRef> refs)
+    {
+        Turn turn;
+        Passage answer;
+        lock (g.Sync)
+        {
+            turn = new Turn
+            {
+                SessionId = g.Session.Id,
+                Ordinal = g.Turns.Count == 0 ? 1 : g.Turns.Max(t => t.Ordinal) + 1,
+                Question = question.Trim(),
+                DocRefsJson = refs.Count > 0 ? JsonSerializer.Serialize(refs) : null,
+            };
+            answer = new Passage { TurnId = turn.Id, Kind = PassageKind.Answer, Model = g.Session.RootModel };
+            turn.AnswerPassageId = answer.Id;
+            g.Turns.Add(turn);
+            g.Passages[answer.Id] = answer;
+            if (g.Session.TitleIsAuto && g.Turns.Count == 1)
+                g.Session.Title = Prompts.Truncate(question.Trim().ReplaceLineEndings(" "), 48);
+            g.Session.UpdatedUtc = DateTime.UtcNow;
+            g.Session.RoundTokens = 0; // a new "round" begins with each root question
+        }
+        await store.AddAsync(turn);
+        await store.AddAsync(answer);
+        await store.SaveAsync(g.Session);
+        store.RaiseSessionsChanged();
+        g.Notify();
+
+        Start(answer.Id, ct => RunRootAsync(g, turn, answer, ct));
+        return turn;
+    }
+
+    public async Task RegenerateAnswerAsync(SessionGraph g, Turn turn)
+    {
+        if (!g.Passages.TryGetValue(turn.AnswerPassageId, out var answer)) return;
+        Stop(answer.Id);
+        await RemoveChildrenAsync(g, answer.Id);
+        answer.Markdown = "";
+        answer.Status = PassageStatus.Queued;
+        answer.Error = null;
+        answer.Model = g.Session.RootModel;
+        lock (g.Sync) g.Session.RoundTokens = 0;
+        await store.SaveAsync(answer);
+        g.Notify();
+        Start(answer.Id, ct => RunRootAsync(g, turn, answer, ct));
+    }
+
+    /// <summary>Edit-and-resend: drops this turn and everything after it, then asks the new question.</summary>
+    public async Task EditQuestionAsync(SessionGraph g, Turn turn, string newQuestion)
+    {
+        var doomed = g.Turns.Where(t => t.Ordinal >= turn.Ordinal).ToList();
+        foreach (var t in doomed)
+            foreach (var p in g.Passages.Values.Where(p => p.TurnId == t.Id).ToList()) Stop(p.Id);
+        var refs = turn.DocRefsJson is { } j ? JsonSerializer.Deserialize<List<DocRef>>(j) ?? [] : [];
+        await store.DeleteTurnsAsync(g, doomed);
+        g.Notify();
+        await AskAsync(g, newQuestion, refs);
+    }
+
+    private async Task RunRootAsync(SessionGraph g, Turn turn, Passage p, CancellationToken ct)
+    {
+        await glossary.AllAsync();
+        var s = settings.Current;
+        string? docRefs = null;
+        if (turn.DocRefsJson is { } j && JsonSerializer.Deserialize<List<DocRef>>(j) is { Count: > 0 } refs)
+            docRefs = string.Join("\n", refs.Select(r => $"- {r.Name} (doc_id {r.Id})"));
+
+        var libraryOn = s.LibraryEnabled && s.LibraryDirectories.Count > 0;
+        var req = new ClaudeRequest
+        {
+            Purpose = "root",
+            Model = g.Session.RootModel,
+            Effort = g.Session.RootEffort,
+            SystemPrompt = Prompts.RootSystem(profile.Read(), glossary.KnownForPrompt(), libraryOn, s.RootCanUseWeb, s.NotesFolderName),
+            Prompt = Prompts.RootUserMessage(g, turn, docRefs),
+            LibraryTools = libraryOn,
+            WebTools = s.RootCanUseWeb,
+        };
+
+        var r = await StreamIntoAsync(g, p, req, ct);
+        if (r is null) return;
+
+        lock (g.Sync)
+        {
+            g.Session.LastContextTokens = r.ContextTokens;
+            if (r.ContextWindow > 0) g.Session.ContextWindow = r.ContextWindow;
+        }
+        await store.SaveAsync(g.Session);
+
+        if (p.Status == PassageStatus.Done && g.Session.TitleIsAuto && turn.Ordinal == g.Turns.Min(t => t.Ordinal))
+            _ = Task.Run(() => AutoTitleAsync(g, turn, p));
+    }
+
+    private async Task AutoTitleAsync(SessionGraph g, Turn turn, Passage answer)
+    {
+        try
+        {
+            var r = await cli.RunAsync(new ClaudeRequest
+            {
+                Purpose = "title",
+                Model = settings.Current.UtilityModel,
+                SystemPrompt = Prompts.TitleSystem,
+                Prompt = Prompts.TitleUser(turn.Question, answer.Markdown),
+            }, null, CancellationToken.None);
+            if (r.IsError || string.IsNullOrWhiteSpace(r.Text)) return;
+            var title = r.Text.Trim().Trim('"', '\'', '.', '#', '*').Split('\n')[0].Trim();
+            if (title.Length is < 2 or > 80) return;
+            lock (g.Sync)
+            {
+                if (!g.Session.TitleIsAuto) return;
+                g.Session.Title = title;
+                AddUsage(g, r, countInRound: false);
+            }
+            await store.SaveAsync(g.Session);
+            store.RaiseSessionsChanged();
+            g.Notify();
+        }
+        catch (Exception ex)
+        {
+            log.LogDebug(ex, "Auto-title failed");
+        }
+    }
+
+    // ================================================================ expansions
+
+    public async Task<HighlightResult?> HighlightAsync(SessionGraph g, HighlightRequest h)
+    {
+        if (!g.Passages.TryGetValue(h.PassageId, out var parent)) return null;
+        var text = h.Text.Trim();
+        if (text.Length == 0) return null;
+        var modes = ParseModes(h.Modes);
+
+        Anchor? anchor;
+        lock (g.Sync)
+        {
+            anchor = g.Anchors.Values.FirstOrDefault(a => a.ParentPassageId == h.PassageId
+                && a.StartBlock == h.StartBlock && a.StartOffset == h.StartOffset
+                && a.EndBlock == h.EndBlock && a.EndOffset == h.EndOffset);
+        }
+
+        if (anchor is not null)
+        {
+            // Same span again: reopen it; a different mode adds a tab rather than a sibling card.
+            anchor.Collapsed = false;
+            var existing = g.TabsOf(anchor.Id).FirstOrDefault(t => t.Modes == modes && string.IsNullOrEmpty(t.AskText));
+            if (existing is not null)
+            {
+                anchor.ActivePassageId = existing.Id;
+                await store.SaveAsync(anchor);
+                g.Notify();
+                return new HighlightResult(anchor.Id, existing.Id, false);
+            }
+            var tab = await AddTabCoreAsync(g, anchor, modes, null);
+            return new HighlightResult(anchor.Id, tab.Id, true);
+        }
+
+        anchor = new Anchor
+        {
+            TurnId = parent.TurnId,
+            ParentPassageId = parent.Id,
+            Text = text,
+            Context = string.IsNullOrWhiteSpace(h.Context) ? $"⟦{text}⟧" : h.Context.Trim(),
+            StartBlock = h.StartBlock, StartOffset = h.StartOffset,
+            EndBlock = h.EndBlock, EndOffset = h.EndOffset,
+        };
+        lock (g.Sync) g.Anchors[anchor.Id] = anchor;
+        await store.AddAsync(anchor);
+        var first = await AddTabCoreAsync(g, anchor, modes, null);
+        return new HighlightResult(anchor.Id, first.Id, true);
+    }
+
+    public Task<Passage> AddTabAsync(SessionGraph g, Anchor anchor, ExpandMode modes) => AddTabCoreAsync(g, anchor, modes, null);
+
+    public Task<Passage> AskAboutAsync(SessionGraph g, Anchor anchor, string question) =>
+        AddTabCoreAsync(g, anchor, ExpandMode.Explain, question.Trim());
+
+    private async Task<Passage> AddTabCoreAsync(SessionGraph g, Anchor anchor, ExpandMode modes, string? ask)
+    {
+        var p = new Passage
+        {
+            TurnId = anchor.TurnId,
+            AnchorId = anchor.Id,
+            Kind = PassageKind.Expansion,
+            Modes = modes,
+            AskText = ask,
+            Model = settings.Current.ExpansionModel,
+        };
+        lock (g.Sync)
+        {
+            g.Passages[p.Id] = p;
+            anchor.ActivePassageId = p.Id;
+            anchor.Collapsed = false;
+            g.Session.UpdatedUtc = DateTime.UtcNow;
+        }
+        await store.AddAsync(p);
+        await store.SaveAsync(anchor);
+        g.Notify();
+        Start(p.Id, ct => RunExpansionAsync(g, anchor, p, ct));
+        return p;
+    }
+
+    public async Task RetryAsync(SessionGraph g, Passage p)
+    {
+        Stop(p.Id);
+        await RemoveChildrenAsync(g, p.Id);
+        p.Markdown = "";
+        p.Error = null;
+        p.Gist = null;
+        p.Status = PassageStatus.Queued;
+        await store.SaveAsync(p);
+        g.Notify();
+
+        if (p.AnchorId is Guid aid && g.Anchors.TryGetValue(aid, out var anchor))
+        {
+            p.Model = settings.Current.ExpansionModel;
+            Start(p.Id, ct => RunExpansionAsync(g, anchor, p, ct));
+        }
+        else if (p.Kind == PassageKind.Refold && g.Turns.FirstOrDefault(t => t.RefoldPassageId == p.Id) is { } rt)
+        {
+            Start(p.Id, ct => RunRefoldAsync(g, rt, p, ct));
+        }
+        else if (g.Turns.FirstOrDefault(t => t.AnswerPassageId == p.Id) is { } turn)
+        {
+            Start(p.Id, ct => RunRootAsync(g, turn, p, ct));
+        }
+    }
+
+    private async Task RunExpansionAsync(SessionGraph g, Anchor anchor, Passage p, CancellationToken ct)
+    {
+        await glossary.AllAsync();
+        p.Status = PassageStatus.Queued;
+        g.Notify();
+        IDisposable slot;
+        try
+        {
+            slot = await _expansionSlots.AcquireAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            p.Status = PassageStatus.Cancelled;
+            if (g.Passages.ContainsKey(p.Id)) await store.SaveAsync(p);
+            g.Notify();
+            return;
+        }
+        using var _ = slot;
+
+        var s = settings.Current;
+        var req = new ClaudeRequest
+        {
+            Purpose = "expand",
+            Model = s.ExpansionModel,
+            Effort = s.ExpansionEffort,
+            SystemPrompt = Prompts.ExpansionSystem(p.Modes, p.AskText, profile.Read(), glossary.KnownForPrompt()),
+            Prompt = Prompts.ExpansionUserMessage(g, anchor),
+        };
+        var r = await StreamIntoAsync(g, p, req, ct);
+        if (r is null || p.Status != PassageStatus.Done) return;
+
+        var gist = Prompts.GistComment().Match(r.Text);
+        if (gist.Success)
+        {
+            p.Gist = gist.Groups["g"].Value.Trim();
+            await store.SaveAsync(p);
+            if (string.IsNullOrEmpty(p.AskText) && !p.Modes.HasFlag(ExpandMode.Restate))
+                await glossary.RecordAsync(anchor.Text, p.Gist, g.Session.Id, anchor.Id);
+        }
+    }
+
+    // ================================================================ re-fold & quiz
+
+    public async Task RefoldAsync(SessionGraph g, Turn turn)
+    {
+        if (turn.RefoldPassageId is Guid old)
+        {
+            Stop(old);
+            var (a, ps) = g.RemovePassageTree(old);
+            await store.DeleteNodesAsync(a, ps);
+        }
+        var p = new Passage { TurnId = turn.Id, Kind = PassageKind.Refold, Model = g.Session.RootModel };
+        lock (g.Sync)
+        {
+            g.Passages[p.Id] = p;
+            turn.RefoldPassageId = p.Id;
+            turn.ShowRefold = true;
+        }
+        await store.AddAsync(p);
+        await store.SaveAsync(turn);
+        g.Notify();
+        Start(p.Id, ct => RunRefoldAsync(g, turn, p, ct));
+    }
+
+    private async Task RunRefoldAsync(SessionGraph g, Turn turn, Passage p, CancellationToken ct)
+    {
+        await glossary.AllAsync();
+        await StreamIntoAsync(g, p, new ClaudeRequest
+        {
+            Purpose = "refold",
+            Model = g.Session.RootModel,
+            Effort = g.Session.RootEffort,
+            SystemPrompt = Prompts.RefoldSystem(profile.Read(), glossary.KnownForPrompt()),
+            Prompt = Prompts.RefoldUser(g, turn),
+        }, ct);
+    }
+
+    public bool IsQuizzing(Turn t) => _jobs.ContainsKey(t.Id);
+
+    public async Task<string?> QuizAsync(SessionGraph g, Turn turn)
+    {
+        var cts = new CancellationTokenSource();
+        if (!_jobs.TryAdd(turn.Id, cts)) return null;
+        g.Notify();
+        try
+        {
+            var r = await cli.RunAsync(new ClaudeRequest
+            {
+                Purpose = "quiz",
+                Model = settings.Current.ExpansionModel,
+                Effort = settings.Current.ExpansionEffort,
+                SystemPrompt = Prompts.QuizSystem,
+                Prompt = Prompts.QuizUser(g, turn),
+            }, null, cts.Token);
+            lock (g.Sync) AddUsage(g, r, countInRound: true);
+            if (r.IsError) return r.Error;
+            var json = JsonArray().Match(r.Text);
+            if (!json.Success) return "The quiz came back in an unexpected format — try again.";
+            var items = JsonSerializer.Deserialize<List<QuizItem>>(json.Value, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            if (items is not { Count: > 0 }) return "The quiz came back empty — try again.";
+            turn.QuizJson = JsonSerializer.Serialize(items);
+            await store.SaveAsync(turn);
+            await store.SaveAsync(g.Session);
+            return null;
+        }
+        catch (OperationCanceledException) { return null; }
+        catch (Exception ex) { return ex.Message; }
+        finally
+        {
+            _jobs.TryRemove(turn.Id, out _);
+            g.Notify();
+        }
+    }
+
+    public static List<QuizItem> ReadQuiz(Turn t) =>
+        t.QuizJson is { } j ? JsonSerializer.Deserialize<List<QuizItem>>(j) ?? [] : [];
+
+    // ================================================================ tree editing
+
+    /// <summary>Undo an accidental highlight: removes the just-created tab, or the whole anchor if it was its only tab.</summary>
+    public async Task CancelRecentAsync(SessionGraph g, Guid passageId)
+    {
+        if (!g.Passages.TryGetValue(passageId, out var p) || p.AnchorId is not Guid aid) return;
+        Stop(passageId);
+        if (g.TabsOf(aid).Count <= 1) await RemoveAnchorAsync(g, aid);
+        else await RemoveTabAsync(g, passageId);
+    }
+
+    public async Task RemoveAnchorAsync(SessionGraph g, Guid anchorId)
+    {
+        foreach (var t in g.TabsOf(anchorId)) Stop(t.Id);
+        var (a, p) = g.RemoveAnchorTree(anchorId);
+        foreach (var id in p) Stop(id);
+        await store.DeleteNodesAsync(a, p);
+        g.Notify();
+    }
+
+    public async Task RemoveTabAsync(SessionGraph g, Guid passageId)
+    {
+        if (!g.Passages.TryGetValue(passageId, out var tab) || tab.AnchorId is not Guid aid) return;
+        Stop(passageId);
+        var (a, p) = g.RemovePassageTree(passageId);
+        foreach (var id in p) Stop(id);
+        await store.DeleteNodesAsync(a, p);
+        if (g.Anchors.TryGetValue(aid, out var anchor))
+        {
+            if (anchor.ActivePassageId == passageId) anchor.ActivePassageId = g.TabsOf(aid).LastOrDefault()?.Id;
+            if (anchor.ActivePassageId is null) await RemoveAnchorAsync(g, aid);
+            else await store.SaveAsync(anchor);
+        }
+        g.Notify();
+    }
+
+    private async Task RemoveChildrenAsync(SessionGraph g, Guid passageId)
+    {
+        foreach (var child in g.AnchorsOf(passageId))
+            await RemoveAnchorAsync(g, child.Id);
+    }
+
+    public async Task SaveAnchorAsync(SessionGraph g, Anchor a)
+    {
+        await store.SaveAsync(a);
+        g.Notify();
+    }
+
+    public async Task SaveTurnAsync(SessionGraph g, Turn t)
+    {
+        await store.SaveAsync(t);
+        g.Notify();
+    }
+
+    // ================================================================ plumbing
+
+    public void Stop(Guid passageId)
+    {
+        if (_jobs.TryRemove(passageId, out var cts))
+        {
+            try { cts.Cancel(); } catch { /* disposed */ }
+        }
+    }
+
+    public void StopAll(SessionGraph g)
+    {
+        foreach (var p in g.Passages.Values.Where(p => p.IsBusy)) Stop(p.Id);
+    }
+
+    private void Start(Guid passageId, Func<CancellationToken, Task> work)
+    {
+        var cts = new CancellationTokenSource();
+        _jobs[passageId] = cts;
+        _ = Task.Run(async () =>
+        {
+            try { await work(cts.Token); }
+            catch (OperationCanceledException) { /* handled by StreamIntoAsync */ }
+            catch (Exception ex) { log.LogError(ex, "Job {Id} crashed", passageId); }
+            finally
+            {
+                if (_jobs.TryGetValue(passageId, out var current) && current == cts) _jobs.TryRemove(passageId, out _);
+                cts.Dispose();
+            }
+        });
+    }
+
+    /// <summary>Streams a run into a passage, then finalizes status, usage and persistence.</summary>
+    private async Task<ClaudeRunResult?> StreamIntoAsync(SessionGraph g, Passage p, ClaudeRequest req, CancellationToken ct)
+    {
+        var sb = new StringBuilder();
+        p.Status = PassageStatus.Streaming;
+        p.Markdown = "";
+        p.Error = null;
+        p.Model = req.Model;
+        p.Thinking = false;
+        p.Activity = null;
+        g.Notify();
+
+        ClaudeRunResult r;
+        try
+        {
+            r = await cli.RunAsync(req, ev =>
+            {
+                switch (ev)
+                {
+                    case TextDelta d:
+                        sb.Append(d.Text);
+                        p.Markdown = sb.ToString();
+                        p.Thinking = false;
+                        p.Activity = null;
+                        break;
+                    case ThinkingStarted:
+                        p.Thinking = true;
+                        break;
+                    case ToolActivity t:
+                        p.Activity = DescribeTool(t);
+                        break;
+                }
+                g.Notify();
+            }, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            p.Status = PassageStatus.Cancelled;
+            p.Activity = null;
+            p.Thinking = false;
+            if (g.Passages.ContainsKey(p.Id)) await store.SaveAsync(p);
+            g.Notify();
+            return null;
+        }
+
+        p.Thinking = false;
+        p.Activity = null;
+        if (r.IsError)
+        {
+            p.Status = PassageStatus.Error;
+            p.Error = r.Error;
+            if (r.Text.Length > 0) p.Markdown = r.Text;
+        }
+        else
+        {
+            p.Status = PassageStatus.Done;
+            p.Markdown = r.Text.Length > 0 ? r.Text : sb.ToString();
+        }
+        p.WeightedTokens = r.WeightedTokens;
+        lock (g.Sync) AddUsage(g, r, countInRound: true);
+
+        // The passage may have been deleted (e.g. cancelled highlight) while streaming.
+        if (g.Passages.ContainsKey(p.Id)) await store.SaveAsync(p);
+        await store.SaveAsync(g.Session);
+        g.Notify();
+        return r;
+    }
+
+    private static void AddUsage(SessionGraph g, ClaudeRunResult r, bool countInRound)
+    {
+        g.Session.WeightedTokens += r.WeightedTokens;
+        if (countInRound) g.Session.RoundTokens += r.WeightedTokens;
+        g.Session.UpdatedUtc = DateTime.UtcNow;
+    }
+
+    private static string DescribeTool(ToolActivity t)
+    {
+        var detail = t.Detail is { Length: > 0 } d ? $" “{Prompts.Truncate(d, 60)}”" : "";
+        var name = t.Name.Contains("__") ? t.Name[(t.Name.LastIndexOf("__", StringComparison.Ordinal) + 2)..] : t.Name;
+        return name switch
+        {
+            "search_library" => $"Searching your library for{detail}",
+            "read_document" => "Reading a document from your library",
+            "list_documents" => "Browsing your library",
+            "library_overview" => "Surveying your library",
+            "save_note" => $"Saving a note{detail}",
+            "WebSearch" or "web_search" => $"Searching the web for{detail}",
+            "WebFetch" or "web_fetch" => $"Reading{detail}",
+            _ => $"Using {name}{detail}",
+        };
+    }
+
+    public static ExpandMode ParseModes(IEnumerable<string> names)
+    {
+        var m = ExpandMode.Explain;
+        foreach (var n in names)
+            if (Enum.TryParse<ExpandMode>(n, true, out var f)) m |= f;
+        return m;
+    }
+
+    [GeneratedRegex(@"\[[\s\S]*\]")]
+    private static partial Regex JsonArray();
+}
+
+/// <summary>A concurrency gate whose limit can change at runtime (read from settings on each acquire).</summary>
+public sealed class SlotGate(Func<int> limit)
+{
+    private int _active;
+    private readonly Lock _lock = new();
+    private readonly LinkedList<TaskCompletionSource> _waiters = new();
+
+    public async Task<IDisposable> AcquireAsync(CancellationToken ct)
+    {
+        while (true)
+        {
+            TaskCompletionSource tcs;
+            lock (_lock)
+            {
+                if (_active < Math.Max(1, limit()))
+                {
+                    _active++;
+                    return new Releaser(this);
+                }
+                tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waiters.AddLast(tcs);
+            }
+            await using (ct.Register(() => tcs.TrySetCanceled()))
+                await tcs.Task;
+        }
+    }
+
+    private void Release()
+    {
+        lock (_lock)
+        {
+            _active--;
+            while (_waiters.First is { } first)
+            {
+                _waiters.RemoveFirst();
+                if (first.Value.TrySetResult()) break;
+            }
+        }
+    }
+
+    private sealed class Releaser(SlotGate gate) : IDisposable
+    {
+        private int _done;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 0) gate.Release();
+        }
+    }
+}

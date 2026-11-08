@@ -1,0 +1,135 @@
+@implements IDisposable
+@inject SessionStore Store
+@inject NavigationManager Nav
+@inject SettingsService Settings
+
+<aside class="mm-sidebar">
+    <div class="mm-brand">
+        <a href="/" class="mm-brand-link" title="MatryoshkaMind">
+            <span class="mm-brand-dolls">
+                <Doll Size="26" Color="var(--vermilion)" />
+                <Doll Size="20" Color="var(--gold)" />
+                <Doll Size="15" Color="var(--teal)" />
+            </span>
+            <span class="mm-brand-name">Matryoshka<em>Mind</em></span>
+        </a>
+        <button class="mm-icon-btn mm-collapse-btn" title="Collapse sidebar" @onclick="ToggleCollapsed">
+            @(Settings.Current.SidebarCollapsed ? "»" : "«")
+        </button>
+    </div>
+
+    <button class="mm-new-btn" @onclick="NewSession">
+        <span class="plus">＋</span><span class="lbl">New question</span>
+    </button>
+
+    <div class="mm-search">
+        <input placeholder="Search sessions…" @bind="search" @bind:event="oninput" @bind:after="Reload" />
+    </div>
+
+    <nav class="mm-sessions">
+        @foreach (var group in Grouped())
+        {
+            <div class="mm-sess-group">@group.Key</div>
+            @foreach (var s in group)
+            {
+                var active = s.Id == currentId;
+                <div class="mm-sess @(active ? "active" : "")" @key="s.Id">
+                    <a href="@($"/s/{s.Id}")" title="@s.Title">
+                        @if (s.Pinned) { <span class="pin">✦</span> }
+                        <span class="t">@s.Title</span>
+                    </a>
+                    <span class="mm-sess-actions">
+                        <button class="mm-icon-btn" title="@(s.Pinned ? "Unpin" : "Pin")" @onclick="() => TogglePin(s)">✦</button>
+                        <button class="mm-icon-btn @(confirmDelete == s.Id ? "danger" : "")" title="@(confirmDelete == s.Id ? "Click again to delete" : "Delete")" @onclick="() => Delete(s)">
+                            @(confirmDelete == s.Id ? "✓?" : "✕")
+                        </button>
+                    </span>
+                </div>
+            }
+        }
+        @if (sessions.Count == 0)
+        {
+            <div class="mm-empty-list">@(string.IsNullOrWhiteSpace(search) ? "No sessions yet — ask something!" : "Nothing matches.")</div>
+        }
+    </nav>
+
+    <footer class="mm-side-links">
+        <NavLink href="/glossary" class="mm-side-link"><span class="i">❦</span><span class="lbl">Glossary</span></NavLink>
+        <NavLink href="/library" class="mm-side-link"><span class="i">❧</span><span class="lbl">Library</span></NavLink>
+        <NavLink href="/settings" class="mm-side-link"><span class="i">✺</span><span class="lbl">Settings</span></NavLink>
+    </footer>
+</aside>
+
+@code {
+    private List<Session> sessions = [];
+    private string search = "";
+    private Guid? currentId;
+    private Guid? confirmDelete;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Store.SessionsChanged += OnChanged;
+        Nav.LocationChanged += OnLocation;
+        ParseCurrent();
+        await Reload();
+    }
+
+    private async Task Reload() => sessions = await Store.ListAsync(search);
+
+    private void OnChanged() => InvokeAsync(async () => { await Reload(); StateHasChanged(); });
+
+    private void OnLocation(object? _, LocationChangedEventArgs e)
+    {
+        ParseCurrent();
+        confirmDelete = null;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void ParseCurrent()
+    {
+        var path = Nav.ToBaseRelativePath(Nav.Uri);
+        currentId = path.StartsWith("s/") && Guid.TryParse(path[2..].Split('?', '#')[0], out var id) ? id : null;
+    }
+
+    private IEnumerable<IGrouping<string, Session>> Grouped()
+    {
+        var today = DateTime.Now.Date;
+        return sessions.GroupBy(s =>
+        {
+            if (s.Pinned) return "Pinned";
+            var d = s.UpdatedUtc.ToLocalTime().Date;
+            if (d == today) return "Today";
+            if (d == today.AddDays(-1)) return "Yesterday";
+            if (d > today.AddDays(-7)) return "This week";
+            if (d > today.AddDays(-30)) return "This month";
+            return "Earlier";
+        });
+    }
+
+    private void NewSession() => Nav.NavigateTo("/");
+
+    private void ToggleCollapsed() => Settings.Update(s => s.SidebarCollapsed = !s.SidebarCollapsed);
+
+    private async Task TogglePin(Session s)
+    {
+        var g = await Store.LoadAsync(s.Id);
+        if (g is null) return;
+        g.Session.Pinned = !g.Session.Pinned;
+        await Store.SaveAsync(g.Session);
+        Store.RaiseSessionsChanged();
+    }
+
+    private async Task Delete(Session s)
+    {
+        if (confirmDelete != s.Id) { confirmDelete = s.Id; return; }
+        confirmDelete = null;
+        await Store.DeleteSessionAsync(s.Id);
+        if (currentId == s.Id) Nav.NavigateTo("/");
+    }
+
+    public void Dispose()
+    {
+        Store.SessionsChanged -= OnChanged;
+        Nav.LocationChanged -= OnLocation;
+    }
+}

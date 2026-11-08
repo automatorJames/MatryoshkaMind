@@ -1,0 +1,27 @@
+@* A folded doll: the compact form of a collapsed card. *@
+@{
+    var tabs = Ctx.Graph.TabsOf(Anchor.Id);
+    var inner = tabs.Sum(t => Ctx.Graph.DescendantAnchors(t.Id).Count());
+    var busy = tabs.Any(t => t.IsBusy);
+}
+<button class="mm-chip mm-nav c@(DollPalette.Index(Depth)) @(Anchor.Understood ? "understood" : "")"
+        data-anchor="@Anchor.Id" data-act="toggle" tabindex="0" @onclick="Expand"
+        title="Unfold “@Anchor.Text”">
+    <span class="mm-chip-doll"></span>
+    <span class="mm-chip-text">@Prompts.Truncate(Anchor.Text, 42)</span>
+    @if (inner > 0) { <span class="mm-chip-count" title="@inner nested inside">+@inner</span> }
+    @if (busy) { <span class="mm-spin"></span> }
+    @if (Anchor.Understood) { <span class="mm-chip-ok">✓</span> }
+</button>
+
+@code {
+    [CascadingParameter] public ChatContext Ctx { get; set; } = default!;
+    [Parameter, EditorRequired] public Anchor Anchor { get; set; } = default!;
+    [Parameter] public int Depth { get; set; } = 1;
+
+    private async Task Expand()
+    {
+        Anchor.Collapsed = false;
+        await Ctx.Engine.SaveAnchorAsync(Ctx.Graph, Anchor);
+    }
+}

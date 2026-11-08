@@ -1,0 +1,130 @@
+@* Renders one passage (a root answer, re-fold, or an expansion tab) block by block, inserting the
+   nested cards for each highlight directly after the block (or list item) where the highlight ends. *@
+
+@{
+    var blocks = MarkdownBlocks.Parse(Passage.Markdown, Passage.IsBusy);
+    var anchors = Ctx.Graph.AnchorsOf(Passage.Id);
+    var lastIndex = blocks.Count - 1;
+}
+
+<div class="mm-passage @(Passage.IsBusy ? "busy" : "")" data-passage="@Passage.Id" data-anchors="@Ctx.AnchorsJson(anchors)">
+    @if (blocks.Count == 0)
+    {
+        @if (Passage.IsBusy)
+        {
+            <div class="mm-thinking">
+                <Doll Size="22" Mood="thinking" Color="@DollColor" />
+                <span>@(Passage.Activity ?? (Passage.Status == PassageStatus.Queued ? "Waiting for a free unpacker…" : Passage.Thinking ? "Thinking…" : "Unpacking…"))</span>
+            </div>
+        }
+    }
+
+    @for (var i = 0; i < blocks.Count; i++)
+    {
+        var b = blocks[i];
+        if (b.Kind == BlockKind.ListItem)
+        {
+            var group = blocks.Skip(i).TakeWhile(x => x.Kind == BlockKind.ListItem && x.ListGroup == b.ListGroup).ToList();
+            if (b.Ordered)
+            {
+                <ol start="@b.ListStart" class="mm-list">
+                    @foreach (var item in group) { @ListItem(item, anchors, lastIndex) }
+                </ol>
+            }
+            else
+            {
+                <ul class="mm-list">
+                    @foreach (var item in group) { @ListItem(item, anchors, lastIndex) }
+                </ul>
+            }
+            i += group.Count - 1;
+        }
+        else if (b.Kind == BlockKind.Illustration)
+        {
+            <figure class="mm-illus mm-nosel" @key="b.Key">
+                @if (b.Pending)
+                {
+                    <div class="mm-illus-pending"><Doll Size="20" Mood="thinking" Color="var(--gold)" /> painting an illustration…</div>
+                }
+                else
+                {
+                    var frameId = $"{Passage.Id:N}-{b.Index}";
+                    <iframe sandbox="allow-scripts" data-frame="@frameId" srcdoc="@ChatContext.IllustrationDoc(frameId, b.Html)" title="Illustration" loading="lazy"></iframe>
+                }
+            </figure>
+            @Cards(b.Index, anchors, lastIndex)
+        }
+        else
+        {
+            <div class="mm-block-body" data-block="@b.Index" @key="b.Key">@((MarkupString)b.Html)</div>
+            @Cards(b.Index, anchors, lastIndex)
+        }
+    }
+
+    @if (Passage.Status == PassageStatus.Streaming && blocks.Count > 0)
+    {
+        <div class="mm-streaming">
+            @if (Passage.Activity is { } act)
+            {
+                <span class="mm-activity">@act</span>
+            }
+            else
+            {
+                <span class="mm-caret"></span>
+            }
+        </div>
+    }
+    @if (Passage.Status == PassageStatus.Error)
+    {
+        <div class="mm-status err">
+            <span>⚠ @(Passage.Error ?? "Something went wrong.")</span>
+            <button class="mm-link-btn" @onclick="Retry">Try again</button>
+        </div>
+    }
+    else if (Passage.Status is PassageStatus.Cancelled or PassageStatus.Interrupted)
+    {
+        <div class="mm-status">
+            <span>@(Passage.Status == PassageStatus.Cancelled ? "Stopped." : "Interrupted when the app closed.")</span>
+            <button class="mm-link-btn" @onclick="Retry">Regenerate</button>
+        </div>
+    }
+</div>
+
+@code {
+    [CascadingParameter] public ChatContext Ctx { get; set; } = default!;
+    [Parameter, EditorRequired] public Passage Passage { get; set; } = default!;
+    /// <summary>0 for root answers; n for passages inside an n-deep card.</summary>
+    [Parameter] public int Depth { get; set; }
+
+    private string DollColor => Depth == 0 ? "var(--vermilion)" : $"var(--{DollPalette.Names[DollPalette.Index(Depth) - 1]})";
+
+    private RenderFragment ListItem(RenderBlock item, IReadOnlyList<Anchor> anchors, int lastIndex) => __builder =>
+    {
+        <li @key="item.Key">
+            <div class="mm-block-body" data-block="@item.Index">@((MarkupString)item.Html)</div>
+            @Cards(item.Index, anchors, lastIndex)
+        </li>
+    };
+
+    private RenderFragment Cards(int blockIndex, IReadOnlyList<Anchor> anchors, int lastIndex) => __builder =>
+    {
+        var here = anchors.Where(a => Math.Min(a.EndBlock, lastIndex) == blockIndex).ToList();
+        if (here.Count == 0) return;
+        var collapsed = here.Where(a => a.Collapsed).ToList();
+        if (collapsed.Count > 0)
+        {
+            <div class="mm-chips">
+                @foreach (var a in collapsed)
+                {
+                    <AnchorChip @key="a.Id" Anchor="a" Depth="Depth + 1" />
+                }
+            </div>
+        }
+        foreach (var a in here.Where(a => !a.Collapsed))
+        {
+            <AnchorCard @key="a.Id" Anchor="a" Depth="Depth + 1" />
+        }
+    };
+
+    private Task Retry() => Ctx.Engine.RetryAsync(Ctx.Graph, Passage);
+}

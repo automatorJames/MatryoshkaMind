@@ -1,0 +1,65 @@
+@* The status line, MatryoshkaMind-style: model · effort · ctx · tok (rnd) · 5h · 7d · burn *@
+@implements IDisposable
+@inject UsageService Usage
+@inject SettingsService Settings
+
+<div class="mm-usage">
+    <span class="seg model" title="Root model (expansions use @ModelCatalog.Name(Settings.Current.ExpansionModel))">
+        @ModelCatalog.Name(Session?.RootModel ?? Settings.Current.RootModel)
+        <small>+ @ModelCatalog.Name(Settings.Current.ExpansionModel)</small>
+    </span>
+    <span class="seg effort">@(Session?.RootEffort ?? Settings.Current.RootEffort)</span>
+    @if (Session is { ContextWindow: > 0 })
+    {
+        var pct = 100.0 * Session.LastContextTokens / Session.ContextWindow;
+        <span class="seg ctx" title="@Session.LastContextTokens.ToString("N0") of @Session.ContextWindow.ToString("N0") tokens in the main thread's last request">
+            ctx:@pct.ToString("0")%
+            <span class="meter"><span style="width:@Math.Min(100, pct).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)%"></span></span>
+        </span>
+    }
+    <span class="seg tok" title="Cost-weighted tokens this session (cache reads ×0.1, cache writes ×1.25). 'rnd' = since your last question, including unpacks.">
+        tok:@Fmt(Session?.WeightedTokens ?? 0)
+        @if ((Session?.RoundTokens ?? 0) > 0)
+        {
+            <small>(rnd @Fmt(Session!.RoundTokens))</small>
+        }
+    </span>
+    @if (Usage.FiveHour is { } five)
+    {
+        <span class="seg five @Level(five.UsedPercent)" title="5-hour window">5h:@five.UsedPercent.ToString("0")% <small>↺ @five.ResetsAt.ToLocalTime().ToString("h:mmtt").ToLowerInvariant()</small></span>
+    }
+    @if (Usage.SevenDay is { } seven)
+    {
+        <span class="seg seven @Level(seven.UsedPercent)" title="7-day window">7d:@seven.UsedPercent.ToString("0")% <small>↺ @seven.ResetsAt.ToLocalTime().ToString("ddd h:mm tt")</small></span>
+    }
+    @if (Usage.BurnPercent is { } burn)
+    {
+        var b = Math.Min(999, burn);
+        <span class="seg burn @(b >= 120 ? "hot" : b >= 90 ? "warn" : "ok")" title="Projected weekly usage at reset if the current pace holds">burn:@b.ToString("0")%</span>
+    }
+    @if (Usage.FiveHour is null && Usage.SevenDay is null)
+    {
+        <span class="seg dim" title="Rate limits arrive with the first response">limits: —</span>
+    }
+    @if (Usage.Warning is { } w)
+    {
+        <span class="seg warnmsg" title="@w">⚠ @Prompts.Truncate(w, 70)</span>
+    }
+</div>
+
+@code {
+    [Parameter] public Session? Session { get; set; }
+
+    protected override void OnInitialized() => Usage.Changed += OnChanged;
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Usage.Changed -= OnChanged;
+
+    private static string Fmt(double n) => n switch
+    {
+        >= 1_000_000 => (n / 1_000_000).ToString("0.0") + "M",
+        >= 1000 => (n / 1000).ToString("0.0") + "k",
+        _ => n.ToString("0"),
+    };
+
+    private static string Level(double pct) => pct >= 90 ? "hot" : pct >= 70 ? "warn" : "";
+}

@@ -1,0 +1,670 @@
+// MatryoshkaMind client runtime.
+//
+// Design notes
+// - Highlights are painted with the CSS Custom Highlight API (no DOM mutation), so Blazor's
+//   MarkupString-rendered blocks are never disturbed and offsets stay stable.
+// - Offsets are measured in "visible text" of each block body ([data-block]); KaTeX's hidden MathML and
+//   illustration iframes are excluded, consistently, both when measuring and when painting.
+// - Any held key (not just modifiers) can select a mode; bindings are matched most-specific-first.
+window.mm = (() => {
+  let dotnet = null;
+  let hotkeys = {};
+  let modeInfo = {};
+  let cancelWindowMs = 6000;
+  const held = new Set();
+  let tip = null, glossTip = null, toastHost = null;
+  let downInPassage = null;
+  let lastTrigger = null;
+  let clickTimer = null;
+  let anchorItems = [];
+  let glossary = [];
+  let glossaryRx = null;
+  let knownOn = true;
+  const glossCache = new WeakMap();
+  let refreshQueued = false;
+  let mentionOpen = false;
+
+  const MODIFIERS = { Shift: "Shift", Control: "Control", Alt: "Alt", Meta: "Meta" };
+  const KEY_LABEL = { Control: "Ctrl", Shift: "Shift", Alt: "Alt", Meta: "Win", Space: "Space" };
+
+  // ------------------------------------------------------------------ utils
+
+  function keyName(e) {
+    if (MODIFIERS[e.key]) return MODIFIERS[e.key];
+    return e.code || e.key;
+  }
+
+  function prettyKey(k) {
+    if (KEY_LABEL[k]) return KEY_LABEL[k];
+    if (/^Key[A-Z]$/.test(k)) return k.slice(3);
+    if (/^Digit\d$/.test(k)) return k.slice(5);
+    return k.replace(/^Numpad/, "Num ");
+  }
+
+  function prettyBinding(b) {
+    return (b || "").split("+").filter(Boolean).map(prettyKey).join(" + ");
+  }
+
+  function isEditable(el) {
+    return el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  }
+
+  function textWalker(root) {
+    return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(n) {
+        const p = n.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (p.closest(".katex-mathml, .mm-nosel, iframe, script, style")) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+  }
+
+  function textOf(body) {
+    const w = textWalker(body);
+    let s = "";
+    for (let t = w.nextNode(); t; t = w.nextNode()) s += t.data;
+    return s;
+  }
+
+  function offsetIn(body, node, offset) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const w = textWalker(body);
+      let total = 0;
+      for (let t = w.nextNode(); t; t = w.nextNode()) {
+        if (t === node) return total + offset;
+        total += t.data.length;
+      }
+    }
+    // Element container (or a rejected text node): count accepted text strictly before the point.
+    const r = document.createRange();
+    r.selectNodeContents(body);
+    try { r.setEnd(node, offset); } catch { return 0; }
+    const w = textWalker(body);
+    let total = 0;
+    for (let t = w.nextNode(); t; t = w.nextNode()) {
+      if (r.comparePoint(t, t.data.length) <= 0) total += t.data.length;
+      else break;
+    }
+    return total;
+  }
+
+  function pointAt(body, offset) {
+    const w = textWalker(body);
+    let total = 0, last = null;
+    for (let t = w.nextNode(); t; t = w.nextNode()) {
+      if (offset <= total + t.data.length) return [t, Math.max(0, offset - total)];
+      total += t.data.length;
+      last = t;
+    }
+    return last ? [last, last.data.length] : null;
+  }
+
+  function ownBodies(passageEl) {
+    const map = new Map();
+    passageEl.querySelectorAll("[data-block]").forEach(b => {
+      if (b.closest("[data-passage]") === passageEl) map.set(+b.dataset.block, b);
+    });
+    return map;
+  }
+
+  const WORD = /[\p{L}\p{N}_'’\-]/u;
+
+  // -------------------------------------------------------------- selection
+
+  function describeSelection(range) {
+    const sBody = (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement)?.closest("[data-block]");
+    let eBody = (range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement)?.closest("[data-block]");
+    if (!sBody || !eBody) return null;
+    const passage = sBody.closest("[data-passage]");
+    if (!passage || passage !== eBody.closest("[data-passage]")) return null;
+
+    let sb = +sBody.dataset.block, eb = +eBody.dataset.block;
+    let so = offsetIn(sBody, range.startContainer, range.startOffset);
+    let eo = offsetIn(eBody, range.endContainer, range.endOffset);
+    let sText = textOf(sBody), eText = textOf(eBody);
+
+    // If the selection ended at offset 0 of a later block (triple-click etc.), pull it back.
+    if (eb > sb && eo === 0) {
+      const bodies = ownBodies(passage);
+      for (let i = eb - 1; i >= sb; i--) {
+        const b = bodies.get(i);
+        if (b) { eb = i; eBody = b; eText = textOf(b); eo = eText.length; break; }
+      }
+    }
+
+    // Snap outward to word boundaries…
+    while (so > 0 && WORD.test(sText[so - 1])) so--;
+    while (eo < eText.length && WORD.test(eText[eo])) eo++;
+    // …then trim whitespace/punctuation at the edges.
+    while (so < sText.length && /[\s.,;:!?)\]}"”’'*·—–-]/u.test(sText[so]) && !(sb === eb && so >= eo)) so++;
+    while (eo > 0 && /[\s,;:(\[{"“‘'*·—–-]/u.test(eText[eo - 1]) && !(sb === eb && eo <= so)) eo--;
+    // Drop a trailing possessive ("theorem's" -> "theorem").
+    if (/['’]s$/i.test(eText.slice(Math.max(0, eo - 2), eo)) && !(sb === eb && eo - 2 <= so)) eo -= 2;
+    if (sb === eb && eo <= so) return null;
+
+    let text;
+    if (sb === eb) text = sText.slice(so, eo);
+    else {
+      const bodies = ownBodies(passage);
+      const parts = [sText.slice(so)];
+      for (let i = sb + 1; i < eb; i++) if (bodies.get(i)) parts.push(textOf(bodies.get(i)));
+      parts.push(eText.slice(0, eo));
+      text = parts.join("\n");
+    }
+    text = text.replace(/\s+/g, " ").trim();
+    if (!text || text.length > 1500) return null;
+
+    // Context: the surrounding sentence(s), with the phrase marked ⟦like this⟧.
+    const before = sText.slice(0, so);
+    const after = eText.slice(eo);
+    const sentStart = Math.max(before.search(/[^.!?\n]*$/), 0);
+    let ctxBefore = before.slice(sentStart);
+    if (ctxBefore.length < 60) ctxBefore = before.slice(Math.max(0, before.length - 220));
+    const endMatch = after.match(/^[^.!?\n]*[.!?]?/);
+    let ctxAfter = endMatch ? endMatch[0] : "";
+    if (ctxAfter.length < 40) ctxAfter = after.slice(0, 200);
+    const context = (ctxBefore.slice(-400) + "⟦" + text + "⟧" + ctxAfter.slice(0, 400)).replace(/\s+/g, " ").trim();
+
+    return { passageId: passage.dataset.passage, text, context, startBlock: sb, startOffset: so, endBlock: eb, endOffset: eo };
+  }
+
+  function activeModes(ev) {
+    // Held keys from keydown tracking, plus the modifier flags on the mouse event itself
+    // (covers keys pressed before the window had focus).
+    const keysHeld = new Set(held);
+    if (ev) {
+      if (ev.ctrlKey) keysHeld.add("Control");
+      if (ev.shiftKey) keysHeld.add("Shift");
+      if (ev.altKey) keysHeld.add("Alt");
+      if (ev.metaKey) keysHeld.add("Meta");
+    }
+    const matches = [];
+    for (const [mode, binding] of Object.entries(hotkeys)) {
+      const keys = (binding || "").split("+").map(s => s.trim()).filter(Boolean);
+      if (keys.length && keys.every(k => keysHeld.has(k))) matches.push({ mode, keys });
+    }
+    // A chord supersedes its subsets (Ctrl+Shift → Restate, not Brief + Picture).
+    return matches
+      .filter(m => !matches.some(o => o !== m && o.keys.length > m.keys.length && m.keys.every(k => o.keys.includes(k))))
+      .map(m => m.mode);
+  }
+
+  // ------------------------------------------------------------- tooltips
+
+  function ensureTip() {
+    if (tip) return tip;
+    tip = document.createElement("div");
+    tip.className = "mm-cursor-tip";
+    document.body.appendChild(tip);
+    return tip;
+  }
+
+  function showModeTip(x, y, ev) {
+    const sel = window.getSelection();
+    const hasSel = sel && !sel.isCollapsed;
+    const modes = activeModes(ev);
+    if (!hasSel && modes.length === 0) { hideTip(); return; }
+    const t = ensureTip();
+    if (modes.length) {
+      t.innerHTML = modes.map(m => `<div class="mm-tip-mode"><span class="g">${modeInfo[m]?.glyph ?? "✦"}</span><b>${modeInfo[m]?.label ?? m}</b><span class="d">${modeInfo[m]?.desc ?? ""}</span></div>`).join("")
+        + `<div class="mm-tip-foot">release to unpack</div>`;
+    } else {
+      t.innerHTML = `<div class="mm-tip-mode"><span class="g">◉</span><b>Unpack</b><span class="d">release to explain simply</span></div>`
+        + `<div class="mm-tip-keys">${Object.entries(hotkeys).map(([m, b]) => `<span><kbd>${prettyBinding(b)}</kbd> ${modeInfo[m]?.label ?? m}</span>`).join("")}</div>`;
+    }
+    t.style.left = Math.min(x + 18, window.innerWidth - 280) + "px";
+    t.style.top = Math.min(y + 20, window.innerHeight - 120) + "px";
+    t.classList.add("on");
+  }
+
+  function hideTip() { tip?.classList.remove("on"); }
+
+  let lastMouse = { x: 0, y: 0 };
+
+  function toast(msg, kind) {
+    if (!toastHost) {
+      toastHost = document.createElement("div");
+      toastHost.className = "mm-toasts";
+      document.body.appendChild(toastHost);
+    }
+    const el = document.createElement("div");
+    el.className = "mm-toast " + (kind || "");
+    el.textContent = msg;
+    toastHost.appendChild(el);
+    setTimeout(() => el.classList.add("out"), 2600);
+    setTimeout(() => el.remove(), 3200);
+  }
+
+  // ---------------------------------------------------------- highlights
+
+  function supportsHighlights() { return typeof CSS !== "undefined" && CSS.highlights && typeof Highlight !== "undefined"; }
+
+  function refresh() {
+    if (refreshQueued) return;
+    refreshQueued = true;
+    requestAnimationFrame(() => {
+      refreshQueued = false;
+      enhance();
+      paintAnchors();
+      paintGlossary();
+    });
+  }
+
+  function paintAnchors() {
+    if (!supportsHighlights()) return;
+    anchorItems = [];
+    const groups = {};
+    document.querySelectorAll("[data-passage][data-anchors]").forEach(pEl => {
+      let anchors;
+      try { anchors = JSON.parse(pEl.dataset.anchors || "[]"); } catch { anchors = []; }
+      if (!anchors.length) return;
+      const bodies = ownBodies(pEl);
+      for (const a of anchors) {
+        const sBody = bodies.get(a.sb), eBody = bodies.get(a.eb);
+        if (!sBody || !eBody) continue;
+        const s = pointAt(sBody, a.so), e = pointAt(eBody, a.eo);
+        if (!s || !e) continue;
+        const r = document.createRange();
+        try { r.setStart(s[0], s[1]); r.setEnd(e[0], e[1]); } catch { continue; }
+        const name = `mm-${a.c ? "c" : "a"}${((a.d - 1) % 6) + 1}`;
+        (groups[name] ??= []).push(r);
+        if (a.u) (groups["mm-understood"] ??= []).push(r);
+        anchorItems.push({ id: a.id, range: r, bodies: new Set([sBody, eBody]), multi: a.sb !== a.eb });
+      }
+    });
+    for (const k of [...CSS.highlights.keys()]) if (/^mm-(a|c)\d$|^mm-understood$/.test(k)) CSS.highlights.delete(k);
+    for (const [k, ranges] of Object.entries(groups)) CSS.highlights.set(k, new Highlight(...ranges));
+  }
+
+  function setGlossary(terms, enabled) {
+    glossary = terms || [];
+    knownOn = enabled !== false;
+    const keys = glossary.map(t => t.term).filter(t => t && t.length >= 3)
+      .sort((a, b) => b.length - a.length)
+      .map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"));
+    glossaryRx = keys.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${keys.join("|")})(?![\\p{L}\\p{N}])`, "giu") : null;
+    // invalidate caches by bumping a version
+    glossVersion++;
+    refresh();
+  }
+  let glossVersion = 0;
+
+  function paintGlossary() {
+    if (!supportsHighlights()) return;
+    const ranges = [];
+    const items = [];
+    if (knownOn && glossaryRx) {
+      document.querySelectorAll("[data-block]").forEach(body => {
+        const text = textOf(body);
+        let cached = glossCache.get(body);
+        if (!cached || cached.text !== text || cached.v !== glossVersion) {
+          cached = { text, v: glossVersion, items: [] };
+          glossaryRx.lastIndex = 0;
+          let m;
+          while ((m = glossaryRx.exec(text))) {
+            const s = pointAt(body, m.index), e = pointAt(body, m.index + m[0].length);
+            if (!s || !e) continue;
+            const r = document.createRange();
+            try { r.setStart(s[0], s[1]); r.setEnd(e[0], e[1]); } catch { continue; }
+            const key = m[0].toLowerCase().replace(/\s+/g, " ");
+            const term = glossary.find(t => t.key === key) || glossary.find(t => t.term.toLowerCase() === key);
+            if (term) cached.items.push({ range: r, term, body });
+          }
+          glossCache.set(body, cached);
+        }
+        for (const it of cached.items) { ranges.push(it.range); items.push(it); }
+      });
+    }
+    knownItems = items;
+    if (ranges.length) CSS.highlights.set("mm-known", new Highlight(...ranges));
+    else CSS.highlights.delete("mm-known");
+  }
+  let knownItems = [];
+
+  function hitTest(x, y, items, body) {
+    for (const it of items) {
+      if (body && it.bodies && !it.multi && !it.bodies.has(body)) continue;
+      if (body && it.body && it.body !== body) continue;
+      for (const rc of it.range.getClientRects())
+        if (x >= rc.left - 1 && x <= rc.right + 1 && y >= rc.top - 1 && y <= rc.bottom + 1) return it;
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------- enhancement
+
+  function enhance() {
+    if (window.katex) {
+      document.querySelectorAll(".mm-passage .math:not([data-mm])").forEach(el => {
+        el.dataset.mm = "1";
+        const display = el.tagName === "DIV";
+        let tex = el.textContent.trim();
+        tex = tex.replace(/^\\\(|\\\)$/g, "").replace(/^\\\[|\\\]$/g, "").replace(/^\$\$?|\$\$?$/g, "");
+        try { katex.render(tex, el, { displayMode: display, throwOnError: false }); } catch { }
+      });
+    }
+    if (window.hljs) {
+      document.querySelectorAll(".mm-passage pre code:not([data-mm])").forEach(el => {
+        el.dataset.mm = "1";
+        try { hljs.highlightElement(el); } catch { }
+      });
+    }
+  }
+
+  // --------------------------------------------------------- keyboard nav
+
+  function navItems() {
+    return [...document.querySelectorAll(".mm-nav")].filter(el => el.offsetParent !== null);
+  }
+
+  function focusNav(el) {
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  function act(el, name) {
+    if (!el) return;
+    if (el.dataset.act === name) { el.click(); return; }
+    const card = el.closest(".mm-card");
+    const btn = el.querySelector(`[data-act="${name}"]`) || card?.querySelector(`:scope > .mm-card-head [data-act="${name}"]`);
+    btn?.click();
+  }
+
+  function handleNavKey(e) {
+    const items = navItems();
+    const cur = document.activeElement?.closest?.(".mm-nav");
+    const idx = cur ? items.indexOf(cur) : -1;
+    switch (e.key) {
+      case "ArrowDown":
+      case "j":
+        focusNav(items[Math.min(items.length - 1, idx + 1)] ?? items[0]); return true;
+      case "ArrowUp":
+      case "k":
+        focusNav(items[Math.max(0, idx - 1)] ?? items[items.length - 1]); return true;
+      case "ArrowLeft":
+      case "h":
+        if (!cur) return false;
+        if (cur.classList.contains("mm-card-head") && !cur.closest(".mm-card").classList.contains("collapsed")) { act(cur, "toggle"); return true; }
+        focusNav(cur.closest(".mm-card")?.parentElement?.closest(".mm-card")?.querySelector(":scope > .mm-card-head")); return true;
+      case "ArrowRight":
+      case "l":
+        if (!cur) return false;
+        if (cur.classList.contains("mm-chip")) { const id = cur.dataset.anchor; act(cur, "toggle"); setTimeout(() => focusNav(document.querySelector(`.mm-card-head[data-anchor="${id}"]`)), 120); return true; }
+        focusNav(cur.closest(".mm-card")?.querySelector(".mm-card-body .mm-nav")); return true;
+      case "Enter":
+        if (!cur) return false;
+        act(cur, "toggle"); return true;
+      case "z": if (!cur) return false; act(cur, "zoom"); return true;
+      case "g": if (!cur) return false; act(cur, "got"); return true;
+      case "/": document.querySelector(".mm-composer textarea")?.focus(); return true;
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- init
+
+  function init(ref, keys, info, cancelSeconds) {
+    dotnet = ref;
+    configure(keys, info, cancelSeconds);
+    if (window.__mmInit) return;
+    window.__mmInit = true;
+
+    window.addEventListener("keydown", e => {
+      held.add(keyName(e));
+      if (downInPassage) showModeTip(lastMouse.x, lastMouse.y);
+      // Stop a lone Alt from focusing the browser menu when Alt is used as a highlight key.
+      if (e.key === "Alt" && !isEditable(e.target)) e.preventDefault();
+
+      const recent = lastTrigger && Date.now() - lastTrigger.time < cancelWindowMs;
+      if (e.key === "Escape") {
+        if (recent) { cancelRecent(false); e.preventDefault(); return; }
+        dotnet?.invokeMethodAsync("OnEscape");
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.code === "KeyC" && recent && window.getSelection()?.isCollapsed && !isEditable(e.target)) {
+        cancelRecent(true); e.preventDefault(); return;
+      }
+      if (!isEditable(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey && !downInPassage) {
+        if (handleNavKey(e)) e.preventDefault();
+      }
+    }, true);
+
+    window.addEventListener("keyup", e => {
+      held.delete(keyName(e));
+      if (e.key === "Alt" && !isEditable(e.target)) e.preventDefault();
+      if (downInPassage) showModeTip(lastMouse.x, lastMouse.y);
+    }, true);
+
+    window.addEventListener("blur", () => { held.clear(); hideTip(); });
+
+    document.addEventListener("mousedown", e => {
+      if (e.button !== 0) return;
+      const body = e.target.closest?.("[data-block]");
+      downInPassage = body ? body.closest("[data-passage]") : null;
+    });
+
+    document.addEventListener("mousemove", e => {
+      lastMouse = { x: e.clientX, y: e.clientY };
+      if (downInPassage && e.buttons === 1) { showModeTip(e.clientX, e.clientY, e); return; }
+      hover(e);
+    });
+
+    document.addEventListener("mouseup", async e => {
+      hideTip();
+      if (e.button !== 0) return;
+      const started = downInPassage;
+      downInPassage = null;
+      if (!started) return;
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+        const hit = hitTest(e.clientX, e.clientY, anchorItems, e.target.closest?.("[data-block]"));
+        if (hit) {
+          clearTimeout(clickTimer);
+          clickTimer = setTimeout(() => dotnet?.invokeMethodAsync("OnMarkClick", hit.id), 220);
+        }
+        return;
+      }
+      clearTimeout(clickTimer);
+      const info = describeSelection(sel.getRangeAt(0));
+      if (!info) return;
+      const modes = activeModes(e);
+      sel.removeAllRanges();
+      try {
+        const res = await dotnet.invokeMethodAsync("OnHighlight", { ...info, modes });
+        if (res && res.started) lastTrigger = { passageId: res.passageId, anchorId: res.anchorId, text: info.text, time: Date.now() };
+        if (res) setTimeout(() => {
+          const el = document.querySelector(`.mm-card[data-anchor="${res.anchorId}"]`);
+          if (el) {
+            const r = el.getBoundingClientRect();
+            if (r.top > window.innerHeight - 80 || r.bottom < 0) el.scrollIntoView({ block: "center", behavior: "smooth" });
+          }
+        }, 80);
+      } catch (err) { console.error(err); }
+    });
+
+    document.addEventListener("click", e => {
+      const doc = e.target.closest?.("a.mm-doc");
+      if (doc) {
+        e.preventDefault();
+        dotnet?.invokeMethodAsync("OnDocClick", +doc.dataset.doc);
+      }
+    });
+
+    window.addEventListener("message", e => {
+      const d = e.data;
+      if (!d || typeof d.mmFrame !== "string") return;
+      document.querySelectorAll(`iframe[data-frame="${d.mmFrame}"]`).forEach(f => {
+        const h = Math.max(40, Math.min(1600, d.h | 0));
+        f.style.height = h + "px";
+      });
+    });
+  }
+
+  function configure(keys, info, cancelSeconds) {
+    hotkeys = keys || {};
+    modeInfo = info || {};
+    if (cancelSeconds) cancelWindowMs = cancelSeconds * 1000;
+  }
+
+  async function cancelRecent(copy) {
+    const t = lastTrigger;
+    lastTrigger = null;
+    if (!t) return;
+    if (copy) {
+      try { await navigator.clipboard.writeText(t.text); } catch { }
+    }
+    await dotnet?.invokeMethodAsync("OnCancelRecent", t.passageId);
+    toast(copy ? "Copied — unpack cancelled" : "Unpack cancelled");
+  }
+
+  function forgetTrigger(passageId) {
+    if (lastTrigger && lastTrigger.passageId === passageId) lastTrigger = null;
+  }
+
+  let hoverTimer = null;
+  function hover(e) {
+    const body = e.target.closest?.("[data-block]");
+    if (!body) { document.body.classList.remove("mm-over-anchor"); hideGloss(); return; }
+    const a = hitTest(e.clientX, e.clientY, anchorItems, body);
+    document.body.classList.toggle("mm-over-anchor", !!a);
+    const k = a ? null : hitTest(e.clientX, e.clientY, knownItems, body);
+    clearTimeout(hoverTimer);
+    if (k) hoverTimer = setTimeout(() => showGloss(k, e.clientX, e.clientY), 380);
+    else hideGloss();
+  }
+
+  function showGloss(item, x, y) {
+    if (!glossTip) {
+      glossTip = document.createElement("div");
+      glossTip.className = "mm-gloss-tip";
+      document.body.appendChild(glossTip);
+    }
+    const t = item.term;
+    glossTip.innerHTML = `<div class="k">you've unpacked this before</div><b></b><p></p>`;
+    glossTip.querySelector("b").textContent = t.term;
+    glossTip.querySelector("p").textContent = t.gist;
+    glossTip.style.left = Math.min(x + 12, window.innerWidth - 340) + "px";
+    glossTip.style.top = (y + 18) + "px";
+    glossTip.classList.add("on");
+  }
+
+  function hideGloss() { glossTip?.classList.remove("on"); }
+
+  // ------------------------------------------------------ misc helpers
+
+  function scrollToAnchor(id) {
+    const el = document.querySelector(`.mm-card[data-anchor="${id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.remove("flash");
+    void el.offsetWidth;
+    el.classList.add("flash");
+    el.querySelector(".mm-card-head")?.focus({ preventScroll: true });
+  }
+
+  function scrollToId(id, block) {
+    document.getElementById(id)?.scrollIntoView({ block: block || "start", behavior: "smooth" });
+  }
+
+  function download(name, content, type) {
+    const blob = new Blob([content], { type: type || "text/markdown;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { toast("Couldn't copy", "bad"); }
+  }
+
+  // Hotkey capture for the settings page: resolves with the chord held at its peak ("Control+Shift", "KeyQ"…).
+  function captureHotkey() {
+    return new Promise(resolve => {
+      const down = new Set();
+      let peak = [];
+      const order = ["Control", "Alt", "Shift", "Meta"];
+      const sortKeys = ks => [...ks].sort((a, b) => {
+        const ia = order.indexOf(a), ib = order.indexOf(b);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+      });
+      function kd(e) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.key === "Escape" && down.size === 0) { cleanup(); resolve(null); return; }
+        down.add(keyName(e));
+        if (down.size >= peak.length) peak = sortKeys(down);
+      }
+      function ku(e) {
+        e.preventDefault(); e.stopPropagation();
+        down.delete(keyName(e));
+        if (down.size === 0 && peak.length) { cleanup(); resolve(peak.join("+")); }
+      }
+      function cleanup() {
+        window.removeEventListener("keydown", kd, true);
+        window.removeEventListener("keyup", ku, true);
+      }
+      window.addEventListener("keydown", kd, true);
+      window.addEventListener("keyup", ku, true);
+    });
+  }
+
+  // ------------------------------------------------------------ composer
+
+  function initComposer(textarea, ref) {
+    if (!textarea || textarea.__mm) return;
+    textarea.__mm = true;
+    const autosize = () => {
+      textarea.style.height = "auto";
+      textarea.style.height = Math.min(textarea.scrollHeight, 260) + "px";
+    };
+    textarea.addEventListener("input", () => {
+      autosize();
+      const upto = textarea.value.slice(0, textarea.selectionStart);
+      const m = upto.match(/(?:^|\s)@([^\s@]{0,40})$/);
+      ref.invokeMethodAsync("OnMentionQuery", m ? m[1] : null);
+    });
+    textarea.addEventListener("keydown", e => {
+      if (mentionOpen) {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); ref.invokeMethodAsync("MoveMention", e.key === "ArrowDown" ? 1 : -1); return; }
+        if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); ref.invokeMethodAsync("PickMention"); return; }
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); ref.invokeMethodAsync("OnMentionQuery", null); return; }
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        ref.invokeMethodAsync("Submit", textarea.value);
+      }
+    });
+    autosize();
+  }
+
+  function setMentionOpen(open) { mentionOpen = !!open; }
+
+  function stripMentionToken(textarea) {
+    const pos = textarea.selectionStart;
+    const upto = textarea.value.slice(0, pos);
+    const m = upto.match(/(?:^|\s)@([^\s@]{0,40})$/);
+    if (!m) return textarea.value;
+    const start = pos - m[0].length + (m[0].startsWith("@") ? 0 : 1);
+    textarea.value = textarea.value.slice(0, start) + textarea.value.slice(pos);
+    textarea.selectionStart = textarea.selectionEnd = start;
+    textarea.dispatchEvent(new Event("input"));
+    return textarea.value;
+  }
+
+  function getValue(textarea) { return textarea?.value ?? ""; }
+
+  function setValue(textarea, value) {
+    textarea.value = value;
+    textarea.dispatchEvent(new Event("input"));
+    textarea.focus();
+  }
+
+  return {
+    init, configure, refresh, setGlossary, toast, scrollToAnchor, scrollToId, download, copy, captureHotkey,
+    prettyBinding, initComposer, setMentionOpen, stripMentionToken, setValue, getValue, forgetTrigger,
+  };
+})();

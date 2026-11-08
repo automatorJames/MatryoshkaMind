@@ -1,0 +1,311 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using MatryoshkaMind.Core;
+using MatryoshkaMind.Data;
+
+namespace MatryoshkaMind.Claude;
+
+/// <summary>Everything we say to the model lives here so tone and rules stay consistent.</summary>
+public static partial class Prompts
+{
+    private const string IllustrationRules = """
+        Illustrations: when a picture genuinely helps (structure, flow, relationships, proportions, timelines,
+        spatial or before/after ideas), include one as a fenced code block whose info string is `illustration`,
+        containing a self-contained HTML fragment: inline SVG and/or HTML+CSS, optionally a small inline <script>
+        for interactivity. No external resources, fonts, or network calls. It renders in a sandboxed iframe on a
+        dark background (#1a0f19), full width of the reading column (≈ 640px max). Use width:100% / viewBox so it
+        scales. Palette: text #f3e6d8, muted #b9a3a8, lines rgba(243,230,216,.35), accents vermilion #e8463a,
+        gold #e9b44c, teal #2fb5a8, rose #e86fa0, cobalt #6f9bff, jade #7fd18b. Label parts clearly; keep it simple.
+        """;
+
+    private const string StyleRules = """
+        Style: plain words, short paragraphs, concrete before abstract. Use lists only when content is list-shaped,
+        headings only for long answers. Math: $inline$ and $$display$$ (KaTeX). Never open with filler
+        ("Great question", "Sure!") and never close by offering further help or asking if that makes sense.
+        """;
+
+    // ------------------------------------------------------------------ root
+
+    public static string RootSystem(string? profile, IReadOnlyCollection<string> knownTerms, bool library, bool web, string notesFolder)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("""
+            You are MatryoshkaMind, a patient, precise explainer. The user brings topics, jargon, or ideas they
+            don't fully understand yet.
+
+            How your answer will be read: the user drag-highlights any phrase that is still too dense, and a helper
+            unpacks that phrase in place, nested under your answer like a matryoshka doll — and they can keep
+            drilling into the unpacked text. So you do NOT need to pre-define every term or chase every tangent.
+            Give a compact core explanation that is complete at its own level and lets the user choose where to dig.
+            Aim for the shortest answer that genuinely answers; typically 80–300 words unless the question demands more.
+            """);
+        sb.AppendLine(StyleRules);
+        sb.AppendLine(IllustrationRules);
+        sb.AppendLine("""
+            You are the orchestrator of this conversation. Each earlier turn comes with a digest of what the user
+            explored beneath your answer (the phrases they unpacked, how, and the gist they received) and what they
+            marked as understood. Treat that as evidence of where their understanding was thin or now solid: build
+            on what they've learned, don't re-explain what they've marked understood, and pitch new answers accordingly.
+            """);
+
+        if (library)
+        {
+            sb.AppendLine($"""
+                Personal library: you have read-only tools over the user's own documents (notes, write-ups, docs):
+                search_library, read_document, list_documents, library_overview. Use them when the question touches the
+                user's own material, past work, projects, people, or "my notes", or when asked to find, recall, compare,
+                or aggregate something. Documents can be terse and oddly named — search with several phrasings,
+                synonyms, and likely file names before concluding something isn't there. Cite documents you rely on
+                inline as markdown links of the exact form [short name](mm-doc:DOC_ID). Only if the user asks you to
+                write something down, use save_note (it saves a new markdown file into the "{notesFolder}" folder of
+                their library; you cannot modify any other file).
+                """);
+        }
+        if (web) sb.AppendLine("You may use WebSearch / WebFetch for current or niche facts; cite sources as links.");
+        sb.AppendLine("Don't narrate your tool use (\"Let me search…\"); do the research, then write the answer.");
+
+        AppendUserContext(sb, profile, knownTerms);
+        return sb.ToString();
+    }
+
+    public static string RootUserMessage(SessionGraph g, Turn current, string? docRefs)
+    {
+        var sb = new StringBuilder();
+        var earlier = g.Turns.Where(t => t.Ordinal < current.Ordinal).OrderBy(t => t.Ordinal).ToList();
+        if (earlier.Count > 0)
+        {
+            sb.AppendLine("<conversation_so_far>");
+            foreach (var t in earlier)
+            {
+                var ans = g.Passages.GetValueOrDefault(t.ShowRefold && t.RefoldPassageId is Guid r ? r : t.AnswerPassageId);
+                sb.AppendLine($"<turn n=\"{t.Ordinal}\">");
+                sb.AppendLine($"<user_question>{t.Question}</user_question>");
+                sb.AppendLine($"<your_answer>{StripIllustrations(ans?.Markdown ?? "")}</your_answer>");
+                var digest = ExplorationDigest(g, t);
+                if (digest.Length > 0) sb.AppendLine($"<user_explorations>\n{digest}</user_explorations>");
+                sb.AppendLine("</turn>");
+            }
+            sb.AppendLine("</conversation_so_far>");
+            sb.AppendLine();
+        }
+        if (!string.IsNullOrWhiteSpace(docRefs))
+        {
+            sb.AppendLine("<documents_the_user_pointed_at>");
+            sb.AppendLine(docRefs);
+            sb.AppendLine("(Read these with read_document before answering.)");
+            sb.AppendLine("</documents_the_user_pointed_at>");
+            sb.AppendLine();
+        }
+        sb.AppendLine(current.Question);
+        return sb.ToString();
+    }
+
+    /// <summary>A compact outline of everything the user unpacked under a turn (phrases + gists only).</summary>
+    public static string ExplorationDigest(SessionGraph g, Turn t)
+    {
+        var sb = new StringBuilder();
+        void Walk(Guid passageId, int depth)
+        {
+            foreach (var a in g.AnchorsOf(passageId))
+            {
+                var tabs = g.TabsOf(a.Id);
+                var how = string.Join(", ", tabs.Select(p => p.AskText is { Length: > 0 } q ? $"asked \"{q}\"" : ExpandModes.Label(p.Modes).ToLowerInvariant()));
+                var gist = tabs.Select(p => p.Gist).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+                sb.Append(new string(' ', depth * 2)).Append($"- unpacked \"{a.Text}\" ({how})");
+                if (gist is not null) sb.Append($" → {gist}");
+                if (a.Understood) sb.Append(" [marked understood]");
+                sb.AppendLine();
+                foreach (var tab in tabs) Walk(tab.Id, depth + 1);
+            }
+        }
+        Walk(t.AnswerPassageId, 0);
+        if (t.RefoldPassageId is Guid r) Walk(r, 0);
+        return sb.ToString();
+    }
+
+    // ------------------------------------------------------------- expansion
+
+    public static string ExpansionSystem(ExpandMode modes, string? ask, string? profile, IReadOnlyCollection<string> knownTerms)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("""
+            You are the unpacker inside MatryoshkaMind. The user is reading an explanation and highlighted a phrase
+            that is still too dense for them. Your text appears nested directly beneath the paragraph containing that
+            phrase, inside a collapsible card — so it must read as an in-place aside, not a new answer.
+
+            Rules:
+            - Unpack ONLY the highlighted phrase, as it is used in that exact context. Assume the rest is understood.
+            - Use simpler, more fundamental terms than the original. Build from what a smart non-specialist knows.
+              The user can highlight inside your text to go deeper still, so don't try to pre-empt every sub-term.
+            - No preamble, no heading, don't restate the phrase as a title, don't restate the question.
+            - Default length: 1–3 short paragraphs (≈ 50–170 words).
+            - If another phrase the user already unpacked is relevant, refer to it briefly instead of re-explaining.
+            """);
+        sb.AppendLine(StyleRules);
+
+        var modeLines = new List<string>();
+        if (modes.HasFlag(ExpandMode.Brief))
+            modeLines.Add("BRIEF: the user just wants the gist — a plain definition in 1–2 sentences (≤ 45 words). No deep dive, no caveats.");
+        if (modes.HasFlag(ExpandMode.Example))
+            modeLines.Add("EXAMPLE: lead with one concrete toy example that makes it click — small numbers, everyday objects, or a tiny scenario. Then, in a sentence or two, map the example back to the phrase.");
+        if (modes.HasFlag(ExpandMode.Illustrate))
+            modeLines.Add("ILLUSTRATE: an illustration is REQUIRED. Make the picture carry the explanation; keep surrounding text to a sentence or two of caption.");
+        if (modes.HasFlag(ExpandMode.Restate))
+            modeLines.Add("RESTATE: say the highlighted part again in fewer, different, plainer words — a fresh paraphrase, as if to a friend. Add nothing new unless required for clarity.");
+        if (!string.IsNullOrWhiteSpace(ask))
+            modeLines.Add($"QUESTION: the user asks specifically, about the highlighted phrase: \"{ask}\". Answer that question directly.");
+
+        if (modeLines.Count > 0)
+        {
+            sb.AppendLine("Mode (overrides the default length where they conflict):");
+            foreach (var l in modeLines) sb.AppendLine("- " + l);
+        }
+
+        sb.AppendLine(IllustrationRules);
+        sb.AppendLine("""
+            Finally, on its own last line, write a hidden one-line gist for the user's personal glossary:
+            <!--gist: a plain definition of the phrase as used here, at most 20 words-->
+            """);
+        AppendUserContext(sb, profile, knownTerms);
+        return sb.ToString();
+    }
+
+    public static string ExpansionUserMessage(SessionGraph g, Anchor anchor)
+    {
+        var sb = new StringBuilder();
+        var turn = g.TurnOf(anchor.TurnId)!;
+        sb.AppendLine($"<original_question>{turn.Question}</original_question>");
+
+        var chain = g.AncestryOf(anchor);
+        var rootPassageId = chain[0].ParentPassageId;
+        sb.AppendLine($"<root_answer>{StripIllustrations(g.Passages.GetValueOrDefault(rootPassageId)?.Markdown ?? "")}</root_answer>");
+
+        if (chain.Count > 1)
+        {
+            sb.AppendLine("<drill_down_path>");
+            foreach (var a in chain.Take(chain.Count - 1))
+            {
+                var tab = g.ActiveTab(a);
+                var parentOfNext = chain[chain.IndexOf(a) + 1].ParentPassageId;
+                var p = g.Passages.GetValueOrDefault(parentOfNext) ?? tab;
+                sb.AppendLine($"<unpacked phrase=\"{a.Text}\">{StripIllustrations(p?.Markdown ?? "")}</unpacked>");
+            }
+            sb.AppendLine("</drill_down_path>");
+        }
+
+        sb.AppendLine("<highlight>");
+        sb.AppendLine($"<phrase>{anchor.Text}</phrase>");
+        sb.AppendLine($"<in_context>{anchor.Context}</in_context>");
+        sb.AppendLine("</highlight>");
+
+        var others = g.AnchorsInTurn(turn).Where(a => a.Id != anchor.Id).Select(a => a.Text).Distinct().Take(40).ToList();
+        if (others.Count > 0)
+            sb.AppendLine($"<already_unpacked_by_user>{string.Join(" | ", others)}</already_unpacked_by_user>");
+
+        sb.AppendLine("Unpack the highlighted phrase now.");
+        return sb.ToString();
+    }
+
+    // --------------------------------------------------------------- utility
+
+    public const string TitleSystem = "You name conversations. Reply with ONLY a 2–6 word title in Title Case: no quotes, no trailing punctuation, no emoji.";
+
+    public static string TitleUser(string question, string answer) =>
+        $"Question: {question}\n\nStart of answer: {Truncate(StripIllustrations(answer), 600)}\n\nTitle:";
+
+    public static string RefoldSystem(string? profile, IReadOnlyCollection<string> knownTerms)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("""
+            You are MatryoshkaMind. The user asked a question, got your original answer, then drilled into parts
+            of it they found dense (their explorations show exactly where they got stuck and what helped).
+            Now "re-fold" the doll: rewrite the original answer as a single improved explanation that weaves in the
+            clarifications they needed, at the points they needed them, using the framings that worked for them.
+            Integrate — don't append a glossary or a list of clarifications. Keep it as concise as possible
+            (roughly the original length plus what the gaps require). Keep or improve illustrations when useful.
+            Output only the rewritten explanation.
+            """);
+        sb.AppendLine(StyleRules);
+        sb.AppendLine(IllustrationRules);
+        AppendUserContext(sb, profile, knownTerms);
+        return sb.ToString();
+    }
+
+    public static string RefoldUser(SessionGraph g, Turn t)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"<question>{t.Question}</question>");
+        sb.AppendLine($"<original_answer>{g.Passages.GetValueOrDefault(t.AnswerPassageId)?.Markdown}</original_answer>");
+        sb.AppendLine("<explorations>");
+        void Walk(Guid pid, string path)
+        {
+            foreach (var a in g.AnchorsOf(pid))
+            {
+                var here = path.Length == 0 ? a.Text : $"{path} › {a.Text}";
+                foreach (var tab in g.TabsOf(a.Id).Where(p => p.Status == PassageStatus.Done))
+                {
+                    sb.AppendLine($"<unpacked path=\"{here}\" mode=\"{tab.TabLabel}\"{(a.Understood ? " understood=\"true\"" : "")}>");
+                    sb.AppendLine(StripIllustrations(tab.Markdown));
+                    sb.AppendLine("</unpacked>");
+                    Walk(tab.Id, here);
+                }
+            }
+        }
+        Walk(t.AnswerPassageId, "");
+        sb.AppendLine("</explorations>");
+        return sb.ToString();
+    }
+
+    public const string QuizSystem = """
+        You write quick comprehension checks. Given a question, its explanation, and what the learner explored,
+        write exactly 3 short questions that test real understanding (application or "why", not recall of wording),
+        prioritising the parts the learner found hard. Each answer: 1–3 sentences.
+        Output ONLY a JSON array, no code fence: [{"q":"...","a":"..."}, ...]
+        """;
+
+    public static string QuizUser(SessionGraph g, Turn t) =>
+        $"<question>{t.Question}</question>\n<explanation>{StripIllustrations(g.Passages.GetValueOrDefault(t.AnswerPassageId)?.Markdown ?? "")}</explanation>\n<explorations>\n{ExplorationDigest(g, t)}</explorations>";
+
+    public const string SummarySystem = """
+        You index a personal document library. Given one document, reply in exactly this format:
+        SUMMARY: <2–3 sentences: what it is, what it's about, anything distinctive (names, systems, dates, outcomes)>
+        KEYWORDS: <6–10 comma-separated search keywords, including likely synonyms>
+        """;
+
+    public const string ProfileSystem = """
+        You draft a short "About me" profile that helps an AI tutor speak in this person's terms. You'll see
+        statistics about their personal document library: frequent terms, folder names, and sample document titles.
+        Write 120–220 words of markdown in second person ("You work with…"), covering: likely profession/role and
+        domains, tools/technologies/vocabulary they clearly know (so explanations can lean on them for analogies),
+        and recurring projects or interests. Be concrete; hedge only where the evidence is thin. No preamble.
+        """;
+
+    // --------------------------------------------------------------- helpers
+
+    private static void AppendUserContext(StringBuilder sb, string? profile, IReadOnlyCollection<string> knownTerms)
+    {
+        if (!string.IsNullOrWhiteSpace(profile))
+        {
+            sb.AppendLine("<about_the_user>");
+            sb.AppendLine(profile.Trim());
+            sb.AppendLine("</about_the_user>");
+            sb.AppendLine("Where it helps, draw analogies from the user's own domains and speak in their vocabulary.");
+        }
+        if (knownTerms.Count > 0)
+        {
+            sb.AppendLine($"<terms_user_has_already_learned>{string.Join("; ", knownTerms)}</terms_user_has_already_learned>");
+            sb.AppendLine("You may use those terms freely without re-defining them.");
+        }
+    }
+
+    public static string StripIllustrations(string markdown) =>
+        IllustrationFence().Replace(markdown, "[illustration]");
+
+    public static string Truncate(string s, int max) => s.Length <= max ? s : s[..max] + "…";
+
+    [GeneratedRegex(@"```+\s*illustration[\s\S]*?(```+|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex IllustrationFence();
+
+    [GeneratedRegex(@"<!--\s*gist:\s*(?<g>[\s\S]*?)-->", RegexOptions.IgnoreCase)]
+    public static partial Regex GistComment();
+}

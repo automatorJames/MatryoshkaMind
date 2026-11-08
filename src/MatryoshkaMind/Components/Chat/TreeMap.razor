@@ -1,0 +1,71 @@
+@* The doll map: every explanation tree in the session, with explored / understood status. *@
+<aside class="mm-treemap">
+    <header>
+        <span>Doll map</span>
+        <button class="mm-icon-btn" title="Hide map" @onclick="OnClose">✕</button>
+    </header>
+    <div class="mm-tm-body">
+        @foreach (var t in Ctx.Graph.Turns.OrderBy(t => t.Ordinal))
+        {
+            var anchors = Ctx.Graph.AnchorsInTurn(t).ToList();
+            <div class="mm-tm-turn">
+                <button class="mm-tm-q" @onclick="() => GoTurn(t)" title="@t.Question">
+                    <span class="n">@t.Ordinal</span>@Prompts.Truncate(t.Question.ReplaceLineEndings(" "), 70)
+                </button>
+                @if (anchors.Count > 0)
+                {
+                    <div class="mm-tm-stats">@anchors.Count unpacked · @anchors.Count(a => a.Understood) understood</div>
+                    @Branch(t.AnswerPassageId, 1)
+                    @if (t.RefoldPassageId is Guid r) { @Branch(r, 1) }
+                }
+            </div>
+        }
+        @if (Ctx.Graph.Turns.Count == 0)
+        {
+            <p class="mm-hint">Your explanation trees will grow here.</p>
+        }
+    </div>
+    <footer class="mm-tm-keys">
+        <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+        <span><kbd>←</kbd><kbd>→</kbd> fold</span>
+        <span><kbd>z</kbd> zoom</span>
+        <span><kbd>g</kbd> got it</span>
+    </footer>
+</aside>
+
+@code {
+    [CascadingParameter] public ChatContext Ctx { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    /// <summary>Passed so the map re-renders whenever the page does (complex parameters always do).</summary>
+    [Parameter] public SessionGraph? Graph { get; set; }
+    [Inject] private IJSRuntime JS { get; set; } = default!;
+
+    private RenderFragment Branch(Guid passageId, int depth) => __builder =>
+    {
+        var anchors = Ctx.Graph.AnchorsOf(passageId);
+        if (anchors.Count == 0) return;
+        <ul class="mm-tm-list">
+            @foreach (var a in anchors)
+            {
+                var tabs = Ctx.Graph.TabsOf(a.Id);
+                var busy = tabs.Any(p => p.IsBusy);
+                <li @key="a.Id">
+                    <button class="mm-tm-node c@(DollPalette.Index(depth)) @(a.Understood ? "ok" : "") @(a.Collapsed ? "folded" : "")" @onclick="() => Ctx.Reveal(a)" title="@a.Text">
+                        <span class="dot"></span>
+                        <span class="txt">@Prompts.Truncate(a.Text, 46)</span>
+                        @if (busy) { <span class="mm-spin"></span> }
+                        else if (a.Understood) { <span class="ok">✓</span> }
+                    </button>
+                    @foreach (var tab in tabs) { @Branch(tab.Id, depth + 1) }
+                </li>
+            }
+        </ul>
+    };
+
+    private async Task GoTurn(Turn t)
+    {
+        Ctx.ZoomAnchorId = null;
+        await Ctx.Refresh();
+        await JS.InvokeVoidAsync("mm.scrollToId", $"turn-{t.Id}", "start");
+    }
+}

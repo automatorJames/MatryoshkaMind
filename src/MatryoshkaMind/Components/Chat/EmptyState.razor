@@ -1,0 +1,44 @@
+@inject SettingsService Settings
+
+<div class="mm-empty">
+    <div class="mm-empty-dolls" aria-hidden="true">
+        <Doll Size="92" Color="var(--vermilion)" Class="d1" />
+        <Doll Size="70" Color="var(--gold)" Class="d2" />
+        <Doll Size="52" Color="var(--teal)" Class="d3" />
+        <Doll Size="38" Color="var(--rose)" Class="d4" />
+        <Doll Size="26" Color="var(--cobalt)" Class="d5" />
+    </div>
+    <h1>What's <em>inside</em> the thing you don't get?</h1>
+    <p class="lede">
+        Ask about anything. When part of the answer is still dense, <b>drag-highlight it</b> — it opens up right there,
+        like a doll inside a doll. Keep going as deep as you like, as many places as you like, all at once.
+    </p>
+
+    <div class="mm-keys">
+        <div class="mm-key"><span class="cap">drag</span><span>Unpack in simpler terms</span></div>
+        @foreach (var (mode, key) in Settings.Current.Hotkeys.OrderBy(k => k.Key))
+        {
+            <div class="mm-key"><span class="cap">@Composer.Pretty(key) + drag</span><span>@ExpandModes.Describe(mode)</span></div>
+        }
+        <div class="mm-key"><span class="cap">Esc</span><span>Oops — cancel the last unpack</span></div>
+    </div>
+
+    <div class="mm-starters">
+        @foreach (var s in Starters)
+        {
+            <button class="mm-starter" @onclick="() => OnPick.InvokeAsync(s)">@s</button>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public EventCallback<string> OnPick { get; set; }
+
+    private static readonly string[] Starters =
+    [
+        "How does public-key cryptography actually work?",
+        "What is a Fourier transform, intuitively?",
+        "Why do interest rates affect stock prices?",
+        "Explain how DNS resolution works end to end",
+    ];
+}

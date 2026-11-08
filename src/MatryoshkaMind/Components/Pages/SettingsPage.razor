@@ -1,0 +1,313 @@
+@page "/settings"
+@implements IDisposable
+@inject SettingsService Settings
+@inject ProfileService Profile
+@inject LibraryIndex Library
+@inject SummaryWorker Summaries
+@inject IJSRuntime JS
+
+<PageTitle>Settings · MatryoshkaMind</PageTitle>
+
+<div class="mm-page">
+    <header class="mm-page-head">
+        <h1>Settings</h1>
+        <p>Everything lives here — nothing to edit in config files. Changes save instantly.</p>
+    </header>
+
+    <section class="mm-panel">
+        <h2><span class="g">✺</span>Models</h2>
+        <div class="mm-grid">
+            <label>
+                <span>Root answers <small>the orchestrator; uses tools</small></span>
+                <span class="mm-row">
+                    <select value="@S.RootModel" @onchange="e => Set(s => s.RootModel = e.Value!.ToString()!)">
+                        @foreach (var m in ModelCatalog.Models) { <option value="@m.Id">@m.Name — @m.Blurb</option> }
+                    </select>
+                    <select value="@S.RootEffort" @onchange="e => Set(s => s.RootEffort = e.Value!.ToString()!)">
+                        @foreach (var e in ModelCatalog.Efforts) { <option value="@e">@e effort</option> }
+                    </select>
+                </span>
+            </label>
+            <label>
+                <span>Unpacking highlights <small>many small parallel calls</small></span>
+                <span class="mm-row">
+                    <select value="@S.ExpansionModel" @onchange="e => Set(s => s.ExpansionModel = e.Value!.ToString()!)">
+                        @foreach (var m in ModelCatalog.Models) { <option value="@m.Id">@m.Name — @m.Blurb</option> }
+                    </select>
+                    <select value="@S.ExpansionEffort" @onchange="e => Set(s => s.ExpansionEffort = e.Value!.ToString()!)">
+                        @foreach (var e in ModelCatalog.Efforts) { <option value="@e">@e effort</option> }
+                    </select>
+                </span>
+            </label>
+            <label>
+                <span>Utility <small>titles, summaries, profile drafts</small></span>
+                <select value="@S.UtilityModel" @onchange="e => Set(s => s.UtilityModel = e.Value!.ToString()!)">
+                    @foreach (var m in ModelCatalog.Models) { <option value="@m.Id">@m.Name — @m.Blurb</option> }
+                </select>
+            </label>
+            <label>
+                <span>Parallel unpackers <small>max simultaneous expansions</small></span>
+                <input type="number" min="1" max="12" value="@S.MaxConcurrentExpansions" @onchange="e => Set(s => s.MaxConcurrentExpansions = Int(e, 4, 1, 12))" />
+            </label>
+            <label class="mm-check">
+                <input type="checkbox" checked="@S.RootCanUseWeb" @onchange="e => Set(s => s.RootCanUseWeb = (bool)e.Value!)" />
+                <span>Let root answers search the web</span>
+            </label>
+            <label>
+                <span>Claude Code executable <small>uses your subscription login</small></span>
+                <input value="@S.ClaudeExecutable" @onchange="SetExecutable" />
+            </label>
+        </div>
+    </section>
+
+    <section class="mm-panel">
+        <h2><span class="g">⌨</span>Highlight gestures</h2>
+        <p class="mm-hint">Hold a key (or chord — any key works, not just modifiers) while releasing a drag-highlight. Holding several bindings combines their modes; a chord wins over its parts (Ctrl+Shift beats Ctrl and Shift).</p>
+        <div class="mm-hotkeys">
+            <div class="mm-hotkey">
+                <span class="g">◉</span>
+                <span class="n">Explain <small>@ExpandModes.Describe(ExpandMode.Explain)</small></span>
+                <span class="keys"><kbd>no key</kbd></span>
+            </div>
+            @foreach (var m in ExpandModes.Hotkeyable)
+            {
+                var binding = S.Hotkeys.GetValueOrDefault(m, "");
+                var dup = S.Hotkeys.Where(kv => kv.Key != m && kv.Value == binding && binding != "").Select(kv => ExpandModes.Label(kv.Key)).FirstOrDefault();
+                <div class="mm-hotkey @(capturing == m ? "capturing" : "")">
+                    <span class="g">@ExpandModes.Glyph(m)</span>
+                    <span class="n">@ExpandModes.Label(m) <small>@ExpandModes.Describe(m)</small></span>
+                    <span class="keys">
+                        @if (capturing == m)
+                        {
+                            <span class="mm-capture">press keys… (Esc cancels)</span>
+                        }
+                        else if (binding.Length == 0)
+                        {
+                            <kbd class="none">unbound</kbd>
+                        }
+                        else
+                        {
+                            @foreach (var k in Composer.Pretty(binding).Split(" + ")) { <kbd>@k</kbd> }
+                        }
+                        @if (dup is not null) { <span class="mm-warn">same as @dup</span> }
+                    </span>
+                    <span class="mm-row">
+                        <button class="mm-btn small ghost" @onclick="() => Capture(m)" disabled="@(capturing is not null)">Change</button>
+                        <button class="mm-link-btn" @onclick="() => Set(s => s.Hotkeys[m] = string.Empty)">clear</button>
+                    </span>
+                </div>
+            }
+        </div>
+        <div class="mm-row">
+            <button class="mm-btn small ghost" @onclick="() => Set(s => s.Hotkeys = AppSettings.DefaultHotkeys())">Reset to defaults</button>
+            <label class="mm-inline">Cancel window
+                <input type="number" min="2" max="30" value="@S.CancelWindowSeconds" @onchange="e => Set(s => s.CancelWindowSeconds = Int(e, 6, 2, 30))" /> s
+                <small>(Esc / Ctrl+C / the cancel chip undo an accidental unpack)</small>
+            </label>
+        </div>
+        <label class="mm-check">
+            <input type="checkbox" checked="@S.HighlightKnownTerms" @onchange="e => Set(s => s.HighlightKnownTerms = (bool)e.Value!)" />
+            <span>Underline terms I've unpacked before, wherever they reappear (hover to recall)</span>
+        </label>
+    </section>
+
+    <section class="mm-panel">
+        <h2><span class="g">❧</span>Library</h2>
+        <p class="mm-hint">Folders MatryoshkaMind may read (read-only) to search, recall and aggregate your own documents. It can only <i>create</i> new Markdown notes, inside a “@S.NotesFolderName” subfolder of the first folder.</p>
+        <label class="mm-check">
+            <input type="checkbox" checked="@S.LibraryEnabled" @onchange="e => Set(s => s.LibraryEnabled = (bool)e.Value!)" />
+            <span>Enable the library</span>
+        </label>
+
+        <div class="mm-field">
+            <span class="lbl">Folders</span>
+            @foreach (var d in S.LibraryDirectories)
+            {
+                <div class="mm-listrow">
+                    <span class="path @(Directory.Exists(d) ? "" : "missing")">@d</span>
+                    @if (!Directory.Exists(d)) { <span class="mm-warn">not found</span> }
+                    <button class="mm-icon-btn" title="Remove" @onclick="() => Set(s => s.LibraryDirectories.Remove(d))">✕</button>
+                </div>
+            }
+            <form class="mm-row" @onsubmit="AddDir">
+                <input class="grow" placeholder="C:\path\to\folder" @bind="newDir" />
+                <button class="mm-btn small" type="submit">Add folder</button>
+            </form>
+            @if (dirError is not null) { <div class="mm-warn">@dirError</div> }
+        </div>
+
+        <div class="mm-field">
+            <span class="lbl">File types</span>
+            <div class="mm-tags">
+                @foreach (var e in S.FileExtensions)
+                {
+                    <span class="mm-tag">@e <button @onclick="() => Set(s => s.FileExtensions.Remove(e))">✕</button></span>
+                }
+                <form @onsubmit="AddExt" class="mm-tag-add">
+                    <input placeholder=".rtf" @bind="newExt" size="6" />
+                </form>
+            </div>
+            <label class="mm-check">
+                <input type="checkbox" checked="@S.IncludePdf" @onchange="e => Set(s => s.IncludePdf = (bool)e.Value!)" />
+                <span>Include PDFs that contain text (scanned PDFs are skipped — no OCR)</span>
+            </label>
+        </div>
+
+        <div class="mm-field">
+            <span class="lbl">Exclusions <small>one wildcard pattern per line · matched against file and folder names, or whole relative paths if the pattern has a “/”</small></span>
+            <textarea rows="6" @bind="exclusions"></textarea>
+            <div class="mm-row">
+                <button class="mm-btn small" @onclick="SaveExclusions" disabled="@(exclusions == string.Join("\n", S.ExclusionPatterns))">Save exclusions</button>
+            </div>
+        </div>
+
+        <div class="mm-grid">
+            <label>
+                <span>Max file size <small>MB</small></span>
+                <input type="number" min="0.1" step="0.5" value="@S.MaxFileSizeMb" @onchange="e => Set(s => s.MaxFileSizeMb = Dbl(e, 8, 0.1))" />
+            </label>
+            <label>
+                <span>Notes folder name</span>
+                <input value="@S.NotesFolderName" @onchange="SetNotesFolder" />
+            </label>
+            <label class="mm-check">
+                <input type="checkbox" checked="@S.RedactSecrets" @onchange="e => Set(s => s.RedactSecrets = (bool)e.Value!)" />
+                <span>Redact likely secrets (passwords, keys, tokens) before anything is sent to the model</span>
+            </label>
+        </div>
+    </section>
+
+    <section class="mm-panel">
+        <h2><span class="g">✎</span>AI summaries <small class="mm-badge">opt-in</small></h2>
+        <p class="mm-hint">Search works locally at no usage cost. Optionally, the utility model can slowly write a short summary for each document, so you can find things by meaning rather than exact words. It stops each day at the budget below (cost-weighted tokens, the same unit as the usage bar).</p>
+        <label class="mm-check">
+            <input type="checkbox" checked="@S.AiSummariesEnabled" @onchange="e => Set(s => s.AiSummariesEnabled = (bool)e.Value!)" />
+            <span>Build AI summaries in the background</span>
+        </label>
+        <div class="mm-grid">
+            <label>
+                <span>Daily budget <small>tokens</small></span>
+                <input type="number" min="10000" step="10000" value="@S.AiSummaryDailyTokenBudget" @onchange="e => Set(s => s.AiSummaryDailyTokenBudget = Int(e, 150000, 1000, 100_000_000))" />
+            </label>
+            <div class="mm-stat">
+                <span>Status</span>
+                <b>@Summaries.Status</b>
+                <small>@Library.SpentToday().ToString("N0") used today · @Library.Stats().Summarized summarized</small>
+            </div>
+        </div>
+    </section>
+
+    <section class="mm-panel">
+        <h2><span class="g">☺</span>About me</h2>
+        <p class="mm-hint">Added to every prompt so explanations borrow your vocabulary and analogies from your world. Draft it from your library, then edit freely.</p>
+        <textarea rows="10" @bind="profile" placeholder="e.g. I'm a cloud infrastructure engineer; I know networking and PowerShell well, but not much math beyond algebra…"></textarea>
+        <div class="mm-row">
+            <button class="mm-btn small" @onclick="SaveProfile" disabled="@(profile == savedProfile)">Save</button>
+            <button class="mm-btn small ghost" @onclick="DraftAi" disabled="@drafting">
+                @if (drafting) { <span class="mm-spin"></span> } Draft from my library with AI
+            </button>
+            <button class="mm-link-btn" @onclick="() => showEvidence = !showEvidence">what does the drafter see?</button>
+        </div>
+        @if (showEvidence)
+        {
+            <pre class="mm-evidence">@Profile.LibraryEvidence()</pre>
+        }
+        @if (profileMsg is not null) { <p class="mm-hint">@profileMsg</p> }
+    </section>
+</div>
+
+@code {
+    private AppSettings S => Settings.Current;
+    private ExpandMode? capturing;
+    private string newDir = "", newExt = "", exclusions = "", profile = "", savedProfile = "";
+    private string? dirError, profileMsg;
+    private bool drafting, showEvidence;
+
+    protected override void OnInitialized()
+    {
+        exclusions = string.Join("\n", S.ExclusionPatterns);
+        profile = savedProfile = Profile.Read();
+        Settings.Changed += OnChanged;
+        Summaries.Changed += OnSummaries;
+    }
+
+    private void OnChanged(AppSettings _) => InvokeAsync(StateHasChanged);
+    private void OnSummaries() => InvokeAsync(StateHasChanged);
+
+    private void Set(Action<AppSettings> f) => Settings.Update(f);
+
+    private void SetExecutable(ChangeEventArgs e) =>
+        Set(s => s.ClaudeExecutable = e.Value?.ToString() is { Length: > 0 } v ? v.Trim().Trim('"') : "claude");
+
+    private void SetNotesFolder(ChangeEventArgs e) =>
+        Set(s => s.NotesFolderName = e.Value?.ToString() is { Length: > 0 } v ? NotesService.Slug(v) : "MatryoshkaMind");
+
+    private static int Int(ChangeEventArgs e, int fallback, int min, int max) =>
+        Math.Clamp(int.TryParse(e.Value?.ToString(), out var n) ? n : fallback, min, max);
+
+    private static double Dbl(ChangeEventArgs e, double fallback, double min) =>
+        Math.Max(min, double.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : fallback);
+
+    private async Task Capture(ExpandMode m)
+    {
+        capturing = m;
+        StateHasChanged();
+        var binding = await JS.InvokeAsync<string?>("mm.captureHotkey");
+        capturing = null;
+        if (!string.IsNullOrEmpty(binding))
+            Set(s => s.Hotkeys[m] = binding);
+    }
+
+    private void AddDir()
+    {
+        dirError = null;
+        var d = newDir.Trim().Trim('"');
+        if (d.Length == 0) return;
+        if (!Directory.Exists(d)) { dirError = "That folder doesn't exist."; return; }
+        d = Path.GetFullPath(d);
+        if (S.LibraryDirectories.Contains(d, StringComparer.OrdinalIgnoreCase)) { dirError = "Already added."; return; }
+        Set(s => s.LibraryDirectories.Add(d));
+        newDir = "";
+    }
+
+    private void AddExt()
+    {
+        var e = LibraryIndexer.NormalizeExt(newExt);
+        newExt = "";
+        if (e.Length < 2 || e == ".pdf" || S.FileExtensions.Contains(e)) return;
+        Set(s => s.FileExtensions.Add(e));
+    }
+
+    private void SaveExclusions() =>
+        Set(s => s.ExclusionPatterns = exclusions.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).Distinct().ToList());
+
+    private void SaveProfile()
+    {
+        Profile.Write(profile);
+        savedProfile = profile;
+        profileMsg = "Saved. New answers will use it.";
+    }
+
+    private async Task DraftAi()
+    {
+        drafting = true;
+        profileMsg = null;
+        try
+        {
+            var draft = await Profile.DraftWithAiAsync(CancellationToken.None);
+            profile = draft;
+            profileMsg = "Draft ready — review, edit, then Save.";
+        }
+        catch (Exception ex)
+        {
+            profileMsg = "Couldn't draft: " + ex.Message;
+        }
+        finally { drafting = false; }
+    }
+
+    public void Dispose()
+    {
+        Settings.Changed -= OnChanged;
+        Summaries.Changed -= OnSummaries;
+    }
+}

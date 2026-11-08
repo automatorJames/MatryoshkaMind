@@ -1,0 +1,183 @@
+@* One opened doll: the explanation(s) of a highlighted phrase, nested in place. *@
+@implements IDisposable
+@{
+    var tabs = Ctx.Graph.TabsOf(Anchor.Id);
+    var active = Ctx.Graph.ActiveTab(Anchor);
+    var color = DollPalette.Index(Depth);
+    var recent = active is not null && IsRecent(active);
+}
+
+<section class="mm-card c@(color) @(Depth > 3 ? "deep" : "") @(Anchor.Understood ? "understood" : "") @(Zoomed ? "zoomed" : "")"
+         data-anchor="@Anchor.Id" data-depth="@Depth" style="@Rails()">
+    <header class="mm-card-head mm-nav" tabindex="0" data-anchor="@Anchor.Id">
+        <button class="mm-twist" data-act="toggle" title="Fold (Enter / ←)" @onclick="Collapse" disabled="@Zoomed">
+            <span class="mm-twist-doll"></span>
+        </button>
+        <span class="mm-card-phrase" title="@Anchor.Context">@Prompts.Truncate(Anchor.Text, 90)</span>
+
+        <nav class="mm-tabs" role="tablist">
+            @foreach (var t in tabs)
+            {
+                <button role="tab" class="mm-tab @(t.Id == active?.Id ? "on" : "")" @onclick="() => Select(t)" title="@(t.AskText ?? ExpandModes.Describe(t.Modes))">
+                    <span class="g">@(t.AskText is null ? ExpandModes.Glyph(t.Modes) : "?")</span>@t.TabLabel
+                    @if (t.IsBusy) { <span class="mm-spin"></span> }
+                </button>
+            }
+            <span class="mm-add-tab">
+                <button class="mm-tab add" title="Another take on this phrase" @onclick="() => menuOpen = !menuOpen">＋</button>
+                @if (menuOpen)
+                {
+                    <span class="mm-add-menu">
+                        @foreach (var m in AllModes)
+                        {
+                            <button @onclick="() => AddTab(m)"><span class="g">@ExpandModes.Glyph(m)</span>@ExpandModes.Label(m)<small>@ExpandModes.Describe(m)</small></button>
+                        }
+                        <button @onclick="OpenAsk"><span class="g">?</span>Ask about it<small>Type your own question about this phrase</small></button>
+                    </span>
+                }
+            </span>
+        </nav>
+
+        <span class="mm-card-actions">
+            @if (recent)
+            {
+                <button class="mm-undo" title="Accidental highlight? (Esc / Ctrl+C)" @onclick="Undo" style="--win: @(Ctx.Settings().CancelWindowSeconds)s">
+                    <span class="bar"></span>✕ cancel
+                </button>
+            }
+            <button class="mm-icon-btn got @(Anchor.Understood ? "on" : "")" data-act="got" title="@(Anchor.Understood ? "Marked as understood" : "Got it (g)")" @onclick="ToggleUnderstood">✓</button>
+            <button class="mm-icon-btn" data-act="zoom" title="@(Zoomed ? "Back to the whole tree (Esc)" : "Zoom into this doll (z)")" @onclick="ToggleZoom">@(Zoomed ? "⤡" : "⤢")</button>
+            <button class="mm-icon-btn" title="Ask about this phrase" @onclick="OpenAsk">?</button>
+            @if (active is not null)
+            {
+                <button class="mm-icon-btn" title="Regenerate this tab" @onclick="() => Ctx.Engine.RetryAsync(Ctx.Graph, active)">↻</button>
+            }
+            <button class="mm-icon-btn @(confirmRemove ? "danger" : "")" title="@(confirmRemove ? "Click again to remove (and everything inside)" : "Remove")" @onclick="Remove">@(confirmRemove ? "✓?" : "✕")</button>
+        </span>
+    </header>
+
+    <div class="mm-card-body">
+        @if (active is not null)
+        {
+            <PassageView @key="active.Id" Passage="active" Depth="Depth" />
+        }
+        @if (askOpen)
+        {
+            <form class="mm-ask" @onsubmit="SubmitAsk">
+                <input @ref="askInput" placeholder="Ask about “@Prompts.Truncate(Anchor.Text, 40)”…" @bind="askText" @bind:event="oninput" />
+                <button type="submit" class="mm-btn small" disabled="@string.IsNullOrWhiteSpace(askText)">Ask</button>
+                <button type="button" class="mm-link-btn" @onclick="() => askOpen = false">cancel</button>
+            </form>
+        }
+    </div>
+</section>
+
+@code {
+    [CascadingParameter] public ChatContext Ctx { get; set; } = default!;
+    [Parameter, EditorRequired] public Anchor Anchor { get; set; } = default!;
+    [Parameter] public int Depth { get; set; } = 1;
+    [Parameter] public bool Zoomed { get; set; }
+
+    private static readonly ExpandMode[] AllModes = [ExpandMode.Explain, .. ExpandModes.Hotkeyable];
+    private bool menuOpen, askOpen, confirmRemove;
+    private string askText = "";
+    private ElementReference askInput;
+    private bool focusAsk;
+    private CancellationTokenSource? recentTimer;
+
+    private bool IsRecent(Passage p) =>
+        DateTime.UtcNow - p.CreatedUtc < TimeSpan.FromSeconds(Ctx.Settings().CancelWindowSeconds);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusAsk)
+        {
+            focusAsk = false;
+            try { await askInput.FocusAsync(); } catch { /* not rendered */ }
+        }
+        var active = Ctx.Graph.ActiveTab(Anchor);
+        if (active is not null && IsRecent(active) && recentTimer is null)
+        {
+            recentTimer = new CancellationTokenSource();
+            var remaining = TimeSpan.FromSeconds(Ctx.Settings().CancelWindowSeconds) - (DateTime.UtcNow - active.CreatedUtc);
+            _ = Task.Delay(remaining + TimeSpan.FromMilliseconds(100), recentTimer.Token)
+                .ContinueWith(t => { recentTimer = null; if (!t.IsCanceled) InvokeAsync(StateHasChanged); }, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>Past depth 3 we stop indenting and show ancestry as stacked painted rails instead.</summary>
+    private string Rails()
+    {
+        var chain = Ctx.Graph.AncestryOf(Anchor);
+        var colors = chain.Select((_, i) => $"var(--{DollPalette.Names[DollPalette.Index(i + 1) - 1]})").ToList();
+        if (Depth <= 3) colors = [colors[^1]];
+        else colors = colors.TakeLast(6).ToList();
+        var stops = string.Join(", ", colors.Select((c, i) => $"{c} {i * 4}px {(i + 1) * 4 - 1}px, transparent {(i + 1) * 4 - 1}px {(i + 1) * 4}px"));
+        return $"--rails: linear-gradient(to right, {stops}); --rail-w: {colors.Count * 4}px;";
+    }
+
+    private async Task Select(Passage t)
+    {
+        Anchor.ActivePassageId = t.Id;
+        await Ctx.Engine.SaveAnchorAsync(Ctx.Graph, Anchor);
+    }
+
+    private async Task Collapse()
+    {
+        Anchor.Collapsed = true;
+        await Ctx.Engine.SaveAnchorAsync(Ctx.Graph, Anchor);
+    }
+
+    private async Task ToggleUnderstood()
+    {
+        Anchor.Understood = !Anchor.Understood;
+        await Ctx.Engine.SaveAnchorAsync(Ctx.Graph, Anchor);
+        if (Anchor.Understood) await Ctx.Toast($"Nice — “{Prompts.Truncate(Anchor.Text, 30)}” understood");
+    }
+
+    private Task ToggleZoom() => Ctx.Zoom(Anchor);
+
+    private async Task AddTab(ExpandMode m)
+    {
+        menuOpen = false;
+        var existing = Ctx.Graph.TabsOf(Anchor.Id).FirstOrDefault(t => t.Modes == m && t.AskText is null);
+        if (existing is not null) await Select(existing);
+        else await Ctx.Engine.AddTabAsync(Ctx.Graph, Anchor, m);
+    }
+
+    private void OpenAsk()
+    {
+        menuOpen = false;
+        askOpen = true;
+        focusAsk = true;
+    }
+
+    private async Task SubmitAsk()
+    {
+        if (string.IsNullOrWhiteSpace(askText)) return;
+        var q = askText;
+        askText = "";
+        askOpen = false;
+        await Ctx.Engine.AskAboutAsync(Ctx.Graph, Anchor, q);
+    }
+
+    private async Task Undo()
+    {
+        var active = Ctx.Graph.ActiveTab(Anchor);
+        if (active is not null) await Ctx.Engine.CancelRecentAsync(Ctx.Graph, active.Id);
+    }
+
+    private async Task Remove()
+    {
+        if (!confirmRemove)
+        {
+            confirmRemove = true;
+            _ = Task.Delay(3000).ContinueWith(_ => InvokeAsync(() => { confirmRemove = false; StateHasChanged(); }));
+            return;
+        }
+        if (Zoomed) await Ctx.Zoom(Anchor);
+        await Ctx.Engine.RemoveAnchorAsync(Ctx.Graph, Anchor.Id);
+    }
+
+    public void Dispose() => recentTimer?.Cancel();
+}

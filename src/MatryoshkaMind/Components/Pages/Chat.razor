@@ -1,0 +1,445 @@
+@page "/"
+@page "/s/{SessionId:guid}"
+@implements IAsyncDisposable
+@inject SessionStore Store
+@inject Engine Engine
+@inject SettingsService Settings
+@inject GlossaryService Glossary
+@inject LibraryIndex Library
+@inject ExportService Export
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>@(graph?.Session.Title is { } t && t != "New session" ? $"{t} · MatryoshkaMind" : "MatryoshkaMind")</PageTitle>
+
+<CascadingValue Value="ctx" IsFixed="true">
+    <div class="mm-chat @(Settings.Current.TreeMapOpen && graph is { Turns.Count: > 0 } ? "with-map" : "")">
+        <header class="mm-topbar">
+            <div class="mm-title">
+                @if (editingTitle && graph is not null)
+                {
+                    <input class="mm-title-input" @bind="titleDraft" @onblur="SaveTitle" @onkeydown="TitleKey" autofocus />
+                }
+                else
+                {
+                    <h2 @onclick="StartTitleEdit" title="Click to rename">@(graph?.Session.Title ?? "New session")</h2>
+                }
+            </div>
+            <div class="mm-model-pickers">
+                <label class="mm-picker" title="Model for root answers (the orchestrator)">
+                    <span>root</span>
+                    <select value="@RootModel" @onchange="SetRootModel">
+                        @foreach (var m in ModelCatalog.Models) { <option value="@m.Id">@m.Name</option> }
+                    </select>
+                    <select value="@RootEffort" @onchange="SetRootEffort" class="effort">
+                        @foreach (var e in ModelCatalog.Efforts) { <option value="@e">@e</option> }
+                    </select>
+                </label>
+                <label class="mm-picker" title="Model for unpacking highlights">
+                    <span>unpack</span>
+                    <select value="@Settings.Current.ExpansionModel" @onchange="SetExpansionModel">
+                        @foreach (var m in ModelCatalog.Models) { <option value="@m.Id">@m.Name</option> }
+                    </select>
+                </label>
+            </div>
+            <div class="mm-top-actions">
+                @if (graph is { Turns.Count: > 0 })
+                {
+                    <button class="mm-icon-btn" title="Export whole session as Markdown" @onclick="ExportSession">⇣</button>
+                    <button class="mm-icon-btn @(Settings.Current.TreeMapOpen ? "on" : "")" title="Doll map" @onclick="ToggleMap">❀</button>
+                }
+            </div>
+        </header>
+
+        <div class="mm-scroll" id="mm-scroll">
+            <div class="mm-column">
+                @if (loadError is not null)
+                {
+                    <div class="mm-status err">@loadError</div>
+                }
+                else if (graph is null || graph.Turns.Count == 0)
+                {
+                    <EmptyState OnPick="PickStarter" />
+                }
+                else if (ctx.ZoomAnchorId is Guid zid && graph.Anchors.TryGetValue(zid, out var zoomed))
+                {
+                    var chain = graph.AncestryOf(zoomed);
+                    var zturn = graph.TurnOf(zoomed.TurnId);
+                    <nav class="mm-breadcrumb">
+                        <button @onclick="ExitZoom">⟵ all dolls</button>
+                        <span class="sep">❯</span>
+                        <button @onclick="ExitZoom" title="@zturn?.Question">@Prompts.Truncate(zturn?.Question.ReplaceLineEndings(" ") ?? "", 40)</button>
+                        @foreach (var a in chain)
+                        {
+                            <span class="sep">❯</span>
+                            if (a.Id == zid)
+                            {
+                                <span class="here c@(DollPalette.Index(graph.DepthOf(a)))">@Prompts.Truncate(a.Text, 40)</span>
+                            }
+                            else
+                            {
+                                <button class="c@(DollPalette.Index(graph.DepthOf(a)))" @onclick="() => ZoomTo(a)">@Prompts.Truncate(a.Text, 30)</button>
+                            }
+                        }
+                    </nav>
+                    <AnchorCard @key="zoomed.Id" Anchor="zoomed" Depth="graph.DepthOf(zoomed)" Zoomed="true" />
+                }
+                else
+                {
+                    @foreach (var t in graph.Turns.OrderBy(t => t.Ordinal))
+                    {
+                        <TurnView @key="t.Id" Turn="t" />
+                    }
+                }
+            </div>
+        </div>
+
+        <div class="mm-dock">
+            <Composer @ref="composer" Busy="RootBusy" HasTurns="graph is { Turns.Count: > 0 }" OnSubmit="Ask" OnStop="StopRoot" />
+            <UsageBar Session="graph?.Session" />
+        </div>
+
+        @if (Settings.Current.TreeMapOpen && graph is { Turns.Count: > 0 })
+        {
+            <TreeMap Graph="graph" OnClose="ToggleMap" />
+        }
+    </div>
+</CascadingValue>
+
+@code {
+    [Parameter] public Guid? SessionId { get; set; }
+
+    private SessionGraph? graph;
+    private ChatContext ctx = default!;
+    private Composer? composer;
+    private DotNetObjectReference<Chat>? self;
+    private bool jsReady;
+    private string? loadError;
+    private bool editingTitle;
+    private string titleDraft = "";
+    private int renderPending;
+    private Guid? scrollToTurn;
+    private string? pendingStarter;
+
+    private string RootModel => graph?.Session.RootModel ?? Settings.Current.RootModel;
+    private string RootEffort => graph?.Session.RootEffort ?? Settings.Current.RootEffort;
+
+    private bool RootBusy => graph is not null && graph.Turns.Any(t =>
+        graph.Passages.GetValueOrDefault(t.AnswerPassageId)?.IsBusy == true
+        || (t.RefoldPassageId is Guid r && graph.Passages.GetValueOrDefault(r)?.IsBusy == true));
+
+    protected override void OnInitialized()
+    {
+        ctx = new ChatContext
+        {
+            Graph = new SessionGraph(new Session()),
+            Engine = Engine,
+            Settings = () => Settings.Current,
+            Zoom = ToggleZoom,
+            Reveal = Reveal,
+            Refresh = () => InvokeAsync(StateHasChanged),
+            Toast = msg => JS.InvokeVoidAsync("mm.toast", msg).AsTask(),
+        };
+        Glossary.Changed += OnGlossaryChanged;
+        Settings.Changed += OnSettingsChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (graph?.Session.Id == SessionId && graph is not null) return;
+        Detach();
+        loadError = null;
+        graph = SessionId is Guid id ? await Store.LoadAsync(id) : null;
+        if (SessionId is not null && graph is null) loadError = "That session doesn't exist anymore.";
+        Attach();
+    }
+
+    private void Attach()
+    {
+        ctx.Graph = graph ?? new SessionGraph(new Session());
+        ctx.ZoomAnchorId = null;
+        if (graph is not null) graph.Changed += OnGraphChanged;
+    }
+
+    private void Detach()
+    {
+        if (graph is not null) graph.Changed -= OnGraphChanged;
+    }
+
+    private void OnGraphChanged()
+    {
+        if (Interlocked.Exchange(ref renderPending, 1) == 1) return;
+        _ = InvokeAsync(async () =>
+        {
+            await Task.Delay(45);
+            Interlocked.Exchange(ref renderPending, 0);
+            StateHasChanged();
+        });
+    }
+
+    private void OnGlossaryChanged() => InvokeAsync(PushGlossary);
+
+    private void OnSettingsChanged(AppSettings s) => InvokeAsync(async () =>
+    {
+        if (jsReady) await JS.InvokeVoidAsync("mm.configure", HotkeyMap(), ModeInfo(), s.CancelWindowSeconds);
+        await PushGlossary();
+        StateHasChanged();
+    });
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            self = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("mm.init", self, HotkeyMap(), ModeInfo(), Settings.Current.CancelWindowSeconds);
+            jsReady = true;
+            await PushGlossary();
+        }
+        if (jsReady) await JS.InvokeVoidAsync("mm.refresh");
+        if (scrollToTurn is Guid t)
+        {
+            scrollToTurn = null;
+            await JS.InvokeVoidAsync("mm.scrollToId", $"turn-{t}", "start");
+        }
+        if (pendingStarter is { } s && composer is not null)
+        {
+            pendingStarter = null;
+            await composer.SetTextAsync(s);
+        }
+    }
+
+    private Dictionary<string, string> HotkeyMap() =>
+        Settings.Current.Hotkeys.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value);
+
+    private static Dictionary<string, object> ModeInfo() =>
+        ExpandModes.Hotkeyable.ToDictionary(m => m.ToString(), m => (object)new
+        {
+            label = ExpandModes.Label(m),
+            glyph = ExpandModes.Glyph(m),
+            desc = ExpandModes.Describe(m),
+        });
+
+    private async Task PushGlossary()
+    {
+        if (!jsReady) return;
+        var terms = (await Glossary.AllAsync()).Select(t => new { key = t.Key, term = t.Term, gist = t.Gist });
+        await JS.InvokeVoidAsync("mm.setGlossary", terms, Settings.Current.HighlightKnownTerms);
+    }
+
+    // ------------------------------------------------------------ asking
+
+    private async Task Ask((string text, List<DocRef> refs) input)
+    {
+        if (graph is null)
+        {
+            graph = await Store.CreateAsync(Settings.Current.RootModel, Settings.Current.RootEffort);
+            Attach();
+            SessionId = graph.Session.Id;
+            Nav.NavigateTo($"/s/{graph.Session.Id}", replace: false);
+        }
+        ctx.ZoomAnchorId = null;
+        var turn = await Engine.AskAsync(graph, input.text, input.refs);
+        scrollToTurn = turn.Id;
+        StateHasChanged();
+    }
+
+    private void StopRoot()
+    {
+        if (graph is null) return;
+        foreach (var t in graph.Turns)
+        {
+            Engine.Stop(t.AnswerPassageId);
+            if (t.RefoldPassageId is Guid r) Engine.Stop(r);
+        }
+    }
+
+    private void PickStarter(string s)
+    {
+        pendingStarter = s;
+        StateHasChanged();
+    }
+
+    // ------------------------------------------------------- JS callbacks
+
+    [JSInvokable]
+    public async Task<object?> OnHighlight(HighlightRequest req)
+    {
+        if (graph is null) return null;
+        var r = await Engine.HighlightAsync(graph, req);
+        return r is null ? null : new { anchorId = r.AnchorId, passageId = r.PassageId, started = r.Started };
+    }
+
+    [JSInvokable]
+    public async Task OnMarkClick(Guid anchorId)
+    {
+        if (graph is null || !graph.Anchors.TryGetValue(anchorId, out var a)) return;
+        a.Collapsed = !a.Collapsed;
+        await Engine.SaveAnchorAsync(graph, a);
+        if (!a.Collapsed) await JS.InvokeVoidAsync("mm.scrollToAnchor", a.Id);
+    }
+
+    [JSInvokable]
+    public async Task OnCancelRecent(Guid passageId)
+    {
+        if (graph is not null) await Engine.CancelRecentAsync(graph, passageId);
+    }
+
+    [JSInvokable]
+    public Task OnEscape()
+    {
+        if (ctx.ZoomAnchorId is not null) return ExitZoom();
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public async Task OnDocClick(long docId)
+    {
+        var doc = Library.Get(docId);
+        if (doc is null || !File.Exists(doc.Path))
+        {
+            await JS.InvokeVoidAsync("mm.toast", "That document isn't in your library anymore.");
+            return;
+        }
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(doc.Path) { UseShellExecute = true });
+            await JS.InvokeVoidAsync("mm.toast", $"Opening {doc.Name}");
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("mm.toast", "Couldn't open: " + ex.Message);
+        }
+    }
+
+    // ---------------------------------------------------------- zoom & reveal
+
+    private async Task ToggleZoom(Anchor a)
+    {
+        if (ctx.ZoomAnchorId == a.Id) { await ExitZoom(); return; }
+        await ZoomTo(a);
+    }
+
+    private async Task ZoomTo(Anchor a)
+    {
+        ctx.ZoomAnchorId = a.Id;
+        if (a.Collapsed)
+        {
+            a.Collapsed = false;
+            await Engine.SaveAnchorAsync(graph!, a);
+        }
+        StateHasChanged();
+        await JS.InvokeVoidAsync("mm.scrollToId", "mm-scroll", "start");
+    }
+
+    private async Task ExitZoom()
+    {
+        var was = ctx.ZoomAnchorId;
+        ctx.ZoomAnchorId = null;
+        StateHasChanged();
+        if (was is Guid id)
+        {
+            await Task.Delay(30);
+            await JS.InvokeVoidAsync("mm.scrollToAnchor", id);
+        }
+    }
+
+    /// <summary>Unfold every ancestor (and pick the right tabs) so an anchor is visible, then scroll to it.</summary>
+    private async Task Reveal(Anchor target)
+    {
+        if (graph is null) return;
+        ctx.ZoomAnchorId = null;
+        var chain = graph.AncestryOf(target);
+        for (var i = 0; i < chain.Count; i++)
+        {
+            var a = chain[i];
+            var changed = a.Collapsed;
+            a.Collapsed = false;
+            if (i + 1 < chain.Count)
+            {
+                var containing = chain[i + 1].ParentPassageId;
+                if (a.ActivePassageId != containing) { a.ActivePassageId = containing; changed = true; }
+            }
+            if (changed) await Store.SaveAsync(a);
+        }
+        var turn = graph.TurnOf(target.TurnId);
+        if (turn is not null)
+        {
+            var onRefold = turn.RefoldPassageId == chain[0].ParentPassageId;
+            if (turn.ShowRefold != onRefold)
+            {
+                turn.ShowRefold = onRefold;
+                await Store.SaveAsync(turn);
+            }
+        }
+        StateHasChanged();
+        await Task.Delay(60);
+        await JS.InvokeVoidAsync("mm.scrollToAnchor", target.Id);
+    }
+
+    // ------------------------------------------------------------ top bar
+
+    private void StartTitleEdit()
+    {
+        if (graph is null) return;
+        titleDraft = graph.Session.Title;
+        editingTitle = true;
+    }
+
+    private async Task SaveTitle()
+    {
+        editingTitle = false;
+        if (graph is null || string.IsNullOrWhiteSpace(titleDraft) || titleDraft == graph.Session.Title) return;
+        graph.Session.Title = titleDraft.Trim();
+        graph.Session.TitleIsAuto = false;
+        await Store.SaveAsync(graph.Session);
+        Store.RaiseSessionsChanged();
+    }
+
+    private async Task TitleKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await SaveTitle();
+        if (e.Key == "Escape") editingTitle = false;
+    }
+
+    private async Task SetRootModel(ChangeEventArgs e)
+    {
+        var v = e.Value?.ToString() ?? Settings.Current.RootModel;
+        Settings.Update(s => s.RootModel = v);
+        if (graph is not null)
+        {
+            graph.Session.RootModel = v;
+            await Store.SaveAsync(graph.Session);
+        }
+    }
+
+    private async Task SetRootEffort(ChangeEventArgs e)
+    {
+        var v = e.Value?.ToString() ?? Settings.Current.RootEffort;
+        Settings.Update(s => s.RootEffort = v);
+        if (graph is not null)
+        {
+            graph.Session.RootEffort = v;
+            await Store.SaveAsync(graph.Session);
+        }
+    }
+
+    private void SetExpansionModel(ChangeEventArgs e) =>
+        Settings.Update(s => s.ExpansionModel = e.Value?.ToString() ?? s.ExpansionModel);
+
+    private void ToggleMap() => Settings.Update(s => s.TreeMapOpen = !s.TreeMapOpen);
+
+    private async Task ExportSession()
+    {
+        if (graph is null) return;
+        await JS.InvokeVoidAsync("mm.download", NotesService.Slug(graph.Session.Title) + ".md", Export.SessionMarkdown(graph));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Detach();
+        Glossary.Changed -= OnGlossaryChanged;
+        Settings.Changed -= OnSettingsChanged;
+        self?.Dispose();
+        await Task.CompletedTask;
+    }
+}
