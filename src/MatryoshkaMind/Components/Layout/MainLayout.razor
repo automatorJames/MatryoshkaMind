@@ -2,6 +2,8 @@
 @inherits LayoutComponentBase
 @inject SettingsService Settings
 
+<ThemeStyle Palette="Settings.Current.Theme" />
+
 <div class="mm-app @(Settings.Current.SidebarCollapsed ? "sidebar-collapsed" : "")">
     <Sidebar />
     <main class="mm-main">

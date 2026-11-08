@@ -266,7 +266,7 @@
     {
         if (graph is null) return null;
         var r = await Engine.HighlightAsync(graph, req);
-        return r is null ? null : new { anchorId = r.AnchorId, passageId = r.PassageId, started = r.Started };
+        return r is null ? null : new { anchorId = r.AnchorId, passageId = r.PassageId, started = r.Started, newAnchor = r.NewAnchor };
     }
 
     [JSInvokable]

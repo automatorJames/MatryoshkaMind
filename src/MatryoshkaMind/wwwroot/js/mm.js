@@ -23,6 +23,10 @@ window.mm = (() => {
   const glossCache = new WeakMap();
   let refreshQueued = false;
   let mentionOpen = false;
+  let dragCancelled = false;     // Esc / right-click during a drag
+  let suppressContext = false;   // swallow the context menu after a right-click cancel
+  let askBox = null;             // the "Ask anything" popup, when open
+  const vanishing = new Set();   // anchor ids hidden optimistically while the server catches up
 
   const MODIFIERS = { Shift: "Shift", Control: "Control", Alt: "Alt", Meta: "Meta" };
   const KEY_LABEL = { Control: "Ctrl", Shift: "Shift", Alt: "Alt", Meta: "Win", Space: "Space" };
@@ -166,7 +170,36 @@ window.mm = (() => {
     if (ctxAfter.length < 40) ctxAfter = after.slice(0, 200);
     const context = (ctxBefore.slice(-400) + "⟦" + text + "⟧" + ctxAfter.slice(0, 400)).replace(/\s+/g, " ").trim();
 
-    return { passageId: passage.dataset.passage, text, context, startBlock: sb, startOffset: so, endBlock: eb, endOffset: eo };
+    const bodies2 = ownBodies(passage);
+    const sp = pointAt(bodies2.get(sb), so), ep = pointAt(bodies2.get(eb), eo);
+    let snapped = null;
+    if (sp && ep) {
+      snapped = document.createRange();
+      try { snapped.setStart(sp[0], sp[1]); snapped.setEnd(ep[0], ep[1]); } catch { snapped = null; }
+    }
+    return {
+      info: { passageId: passage.dataset.passage, text, context, startBlock: sb, startOffset: so, endBlock: eb, endOffset: eo },
+      range: snapped,
+    };
+  }
+
+  function paintPreview(range) {
+    if (!supportsHighlights()) return;
+    if (range) CSS.highlights.set("mm-preview", new Highlight(range));
+    else CSS.highlights.delete("mm-preview");
+  }
+
+  function endDragVisuals() {
+    document.body.classList.remove("mm-dragging");
+    hideTip();
+  }
+
+  function cancelDrag() {
+    dragCancelled = true;
+    window.getSelection()?.removeAllRanges();
+    paintPreview(null);
+    endDragVisuals();
+    toast("Highlight cancelled");
   }
 
   function activeModes(ev) {
@@ -261,6 +294,7 @@ window.mm = (() => {
       if (!anchors.length) return;
       const bodies = ownBodies(pEl);
       for (const a of anchors) {
+        if (vanishing.has(a.id)) continue;
         const sBody = bodies.get(a.sb), eBody = bodies.get(a.eb);
         if (!sBody || !eBody) continue;
         const s = pointAt(sBody, a.so), e = pointAt(eBody, a.eo);
@@ -433,7 +467,11 @@ window.mm = (() => {
 
     window.addEventListener("keydown", e => {
       held.add(keyName(e));
-      if (downInPassage) showModeTip(lastMouse.x, lastMouse.y);
+      if (askBox) return; // the popup's own handlers deal with keys
+      if (e.key === "Escape" && downInPassage && !dragCancelled && !window.getSelection()?.isCollapsed) {
+        cancelDrag(); e.preventDefault(); e.stopPropagation(); return;
+      }
+      if (downInPassage && !dragCancelled) showModeTip(lastMouse.x, lastMouse.y);
       // Stop a lone Alt from focusing the browser menu when Alt is used as a highlight key.
       if (e.key === "Alt" && !isEditable(e.target)) e.preventDefault();
 
@@ -453,6 +491,7 @@ window.mm = (() => {
 
     window.addEventListener("keyup", e => {
       held.delete(keyName(e));
+      if (askBox) { unlockAskWhenReleased(); return; }
       if (e.key === "Alt" && !isEditable(e.target)) e.preventDefault();
       if (downInPassage) showModeTip(lastMouse.x, lastMouse.y);
     }, true);
@@ -460,25 +499,55 @@ window.mm = (() => {
     window.addEventListener("blur", () => { held.clear(); hideTip(); });
 
     document.addEventListener("mousedown", e => {
+      if (askBox && !askBox.contains(e.target)) closeAsk(false);
+      if (e.button === 2 && downInPassage && (e.buttons & 1)) {
+        e.preventDefault();
+        suppressContext = true;
+        if (!dragCancelled) cancelDrag();
+        return;
+      }
       if (e.button !== 0) return;
+      dragCancelled = false;
       const body = e.target.closest?.("[data-block]");
       downInPassage = body ? body.closest("[data-passage]") : null;
       // Shift is a highlight key: don't let Shift+press extend some stale selection.
       if (downInPassage && e.shiftKey) window.getSelection()?.removeAllRanges();
     });
 
+    document.addEventListener("contextmenu", e => {
+      if (suppressContext) { e.preventDefault(); suppressContext = false; }
+    }, true);
+
     document.addEventListener("mousemove", e => {
       lastMouse = { x: e.clientX, y: e.clientY };
-      if (downInPassage && e.buttons === 1) { showModeTip(e.clientX, e.clientY, e); return; }
+      if (downInPassage && (e.buttons & 1)) {
+        if (dragCancelled) { window.getSelection()?.removeAllRanges(); return; }
+        // Live preview of exactly what will be unpacked: whole words only.
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount && !sel.isCollapsed) {
+          document.body.classList.add("mm-dragging");
+          paintPreview(describeSelection(sel.getRangeAt(0))?.range ?? null);
+        } else {
+          paintPreview(null);
+        }
+        showModeTip(e.clientX, e.clientY, e);
+        return;
+      }
       hover(e);
     });
 
     document.addEventListener("mouseup", async e => {
-      hideTip();
       if (e.button !== 0) return;
+      endDragVisuals();
       const started = downInPassage;
       downInPassage = null;
-      if (!started) return;
+      if (dragCancelled) {
+        dragCancelled = false;
+        window.getSelection()?.removeAllRanges();
+        paintPreview(null);
+        return;
+      }
+      if (!started) { paintPreview(null); return; }
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
         const hit = hitTest(e.clientX, e.clientY, anchorItems, e.target.closest?.("[data-block]"));
@@ -489,21 +558,17 @@ window.mm = (() => {
         return;
       }
       clearTimeout(clickTimer);
-      const info = describeSelection(sel.getRangeAt(0));
-      if (!info) return;
+      const d = describeSelection(sel.getRangeAt(0));
+      if (!d) { paintPreview(null); return; }
       const modes = activeModes(e);
       sel.removeAllRanges();
-      try {
-        const res = await dotnet.invokeMethodAsync("OnHighlight", { ...info, modes });
-        if (res && res.started) lastTrigger = { passageId: res.passageId, anchorId: res.anchorId, text: info.text, time: Date.now() };
-        if (res) setTimeout(() => {
-          const el = document.querySelector(`.mm-card[data-anchor="${res.anchorId}"]`);
-          if (el) {
-            const r = el.getBoundingClientRect();
-            if (r.top > window.innerHeight - 80 || r.bottom < 0) el.scrollIntoView({ block: "center", behavior: "smooth" });
-          }
-        }, 80);
-      } catch (err) { console.error(err); }
+      if (modes.includes("Ask")) {
+        paintPreview(d.range); // keep the phrase lit while the user types
+        openAsk(d.info, modes.filter(m => m !== "Ask"), e.clientX, e.clientY);
+        return;
+      }
+      paintPreview(null);
+      await sendHighlight(d.info, modes, null);
     });
 
     document.addEventListener("click", e => {
@@ -530,15 +595,87 @@ window.mm = (() => {
     if (cancelSeconds) cancelWindowMs = cancelSeconds * 1000;
   }
 
+  async function sendHighlight(info, modes, askText) {
+    try {
+      const res = await dotnet.invokeMethodAsync("OnHighlight", { ...info, modes, askText });
+      if (res && res.started) lastTrigger = { passageId: res.passageId, anchorId: res.anchorId, newAnchor: res.newAnchor, text: info.text, time: Date.now() };
+      if (res) setTimeout(() => {
+        const el = document.querySelector(`.mm-card[data-anchor="${res.anchorId}"]`);
+        if (el) {
+          const r = el.getBoundingClientRect();
+          if (r.top > window.innerHeight - 80 || r.bottom < 0) el.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+      }, 80);
+    } catch (err) { console.error(err); }
+  }
+
+  function openAsk(info, otherModes, x, y) {
+    closeAsk(false);
+    const box = document.createElement("div");
+    box.className = "mm-askpop";
+    const extra = otherModes.length ? ` · <span class="m">${otherModes.map(m => modeInfo[m]?.label ?? m).join(" + ")}</span>` : "";
+    box.innerHTML = `<div class="k">Ask about <b></b>${extra}</div>
+      <input type="text" placeholder="Your question…" maxlength="500" />
+      <div class="h"><kbd>Enter</kbd> ask <kbd>Esc</kbd> cancel</div>`;
+    const phrase = info.text.length > 60 ? info.text.slice(0, 60) + "…" : info.text;
+    box.querySelector("b").textContent = "“" + phrase + "”";
+    document.body.appendChild(box);
+    const w = 360;
+    box.style.left = Math.max(8, Math.min(x - 30, window.innerWidth - w - 12)) + "px";
+    box.style.top = Math.min(y + 18, window.innerHeight - 130) + "px";
+    const input = box.querySelector("input");
+    // If the Ask key is a letter, it's still held: ignore typing until it's released (no "qqqq").
+    input.readOnly = true;
+    input.addEventListener("keydown", async ev => {
+      if (ev.key === "Escape") { ev.preventDefault(); closeAsk(true); return; }
+      if (ev.key === "Enter" && !ev.isComposing) {
+        ev.preventDefault();
+        const q = input.value.trim();
+        if (!q || input.readOnly) return;
+        closeAsk(false);
+        await sendHighlight(info, otherModes, q);
+      }
+    });
+    askBox = box;
+    input.focus();
+    unlockAskWhenReleased();
+  }
+
+  function unlockAskWhenReleased() {
+    if (!askBox) return;
+    // Unlock once the Ask chord's keys are up (other stray keys don't matter).
+    const askKeys = (hotkeys.Ask || "").split("+").filter(Boolean);
+    if (askKeys.some(k => held.has(k))) return;
+    const input = askBox.querySelector("input");
+    if (input.readOnly) { input.readOnly = false; input.value = ""; input.focus(); }
+  }
+
+  function closeAsk(announce) {
+    if (!askBox) return;
+    askBox.remove();
+    askBox = null;
+    paintPreview(null);
+    if (announce) toast("Question cancelled");
+  }
+
   async function cancelRecent(copy) {
     const t = lastTrigger;
     lastTrigger = null;
     if (!t) return;
+    // Make it disappear now; the server confirms a moment later.
+    if (t.newAnchor) {
+      vanishing.add(t.anchorId);
+      document.querySelector(`.mm-card[data-anchor="${t.anchorId}"]`)?.classList.add("mm-vanish");
+      paintAnchors();
+      setTimeout(() => vanishing.delete(t.anchorId), 5000);
+    } else {
+      document.querySelector(`.mm-passage[data-passage="${t.passageId}"]`)?.classList.add("mm-vanish");
+    }
+    toast(copy ? "Copied — unpack cancelled" : "Unpack cancelled");
     if (copy) {
       try { await navigator.clipboard.writeText(t.text); } catch { }
     }
     await dotnet?.invokeMethodAsync("OnCancelRecent", t.passageId);
-    toast(copy ? "Copied — unpack cancelled" : "Unpack cancelled");
   }
 
   function forgetTrigger(passageId) {

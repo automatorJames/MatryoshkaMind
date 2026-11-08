@@ -21,9 +21,12 @@ public sealed class HighlightRequest
     public int EndBlock { get; set; }
     public int EndOffset { get; set; }
     public string[] Modes { get; set; } = [];
+    /// <summary>Set when the "Ask anything" binding was held: the user's own question about the phrase.</summary>
+    public string? AskText { get; set; }
 }
 
-public sealed record HighlightResult(Guid AnchorId, Guid PassageId, bool Started);
+/// <param name="NewAnchor">True when this highlight created the card (so cancelling it removes the whole card).</param>
+public sealed record HighlightResult(Guid AnchorId, Guid PassageId, bool Started, bool NewAnchor);
 
 public sealed record QuizItem(string Q, string A);
 
@@ -120,7 +123,7 @@ public sealed partial class Engine(
             Purpose = "root",
             Model = g.Session.RootModel,
             Effort = g.Session.RootEffort,
-            SystemPrompt = Prompts.RootSystem(profile.Read(), glossary.KnownForPrompt(), libraryOn, s.RootCanUseWeb, s.NotesFolderName),
+            SystemPrompt = Prompts.RootSystem(profile.Read(), glossary.KnownForPrompt(), libraryOn, s.RootCanUseWeb, s.NotesFolderName, s.Theme),
             Prompt = Prompts.RootUserMessage(g, turn, docRefs),
             LibraryTools = libraryOn,
             WebTools = s.RootCanUseWeb,
@@ -178,6 +181,7 @@ public sealed partial class Engine(
         var text = h.Text.Trim();
         if (text.Length == 0) return null;
         var modes = ParseModes(h.Modes);
+        var ask = string.IsNullOrWhiteSpace(h.AskText) ? null : h.AskText.Trim();
 
         Anchor? anchor;
         lock (g.Sync)
@@ -191,16 +195,18 @@ public sealed partial class Engine(
         {
             // Same span again: reopen it; a different mode adds a tab rather than a sibling card.
             anchor.Collapsed = false;
-            var existing = g.TabsOf(anchor.Id).FirstOrDefault(t => t.Modes == modes && string.IsNullOrEmpty(t.AskText));
+            var existing = ask is null
+                ? g.TabsOf(anchor.Id).FirstOrDefault(t => t.Modes == modes && string.IsNullOrEmpty(t.AskText))
+                : null; // a typed question is always a fresh tab
             if (existing is not null)
             {
                 anchor.ActivePassageId = existing.Id;
                 await store.SaveAsync(anchor);
                 g.Notify();
-                return new HighlightResult(anchor.Id, existing.Id, false);
+                return new HighlightResult(anchor.Id, existing.Id, false, false);
             }
-            var tab = await AddTabCoreAsync(g, anchor, modes, null);
-            return new HighlightResult(anchor.Id, tab.Id, true);
+            var tab = await AddTabCoreAsync(g, anchor, modes, ask);
+            return new HighlightResult(anchor.Id, tab.Id, true, false);
         }
 
         anchor = new Anchor
@@ -214,8 +220,8 @@ public sealed partial class Engine(
         };
         lock (g.Sync) g.Anchors[anchor.Id] = anchor;
         await store.AddAsync(anchor);
-        var first = await AddTabCoreAsync(g, anchor, modes, null);
-        return new HighlightResult(anchor.Id, first.Id, true);
+        var first = await AddTabCoreAsync(g, anchor, modes, ask);
+        return new HighlightResult(anchor.Id, first.Id, true, true);
     }
 
     public Task<Passage> AddTabAsync(SessionGraph g, Anchor anchor, ExpandMode modes) => AddTabCoreAsync(g, anchor, modes, null);
@@ -299,7 +305,7 @@ public sealed partial class Engine(
             Purpose = "expand",
             Model = s.ExpansionModel,
             Effort = s.ExpansionEffort,
-            SystemPrompt = Prompts.ExpansionSystem(p.Modes, p.AskText, profile.Read(), glossary.KnownForPrompt()),
+            SystemPrompt = Prompts.ExpansionSystem(p.Modes, p.AskText, profile.Read(), glossary.KnownForPrompt(), s.Theme),
             Prompt = Prompts.ExpansionUserMessage(g, anchor),
         };
         var r = await StreamIntoAsync(g, p, req, ct);
@@ -346,7 +352,7 @@ public sealed partial class Engine(
             Purpose = "refold",
             Model = g.Session.RootModel,
             Effort = g.Session.RootEffort,
-            SystemPrompt = Prompts.RefoldSystem(profile.Read(), glossary.KnownForPrompt()),
+            SystemPrompt = Prompts.RefoldSystem(profile.Read(), glossary.KnownForPrompt(), settings.Current.Theme),
             Prompt = Prompts.RefoldUser(g, turn),
         }, ct);
     }
@@ -397,34 +403,36 @@ public sealed partial class Engine(
     public async Task CancelRecentAsync(SessionGraph g, Guid passageId)
     {
         if (!g.Passages.TryGetValue(passageId, out var p) || p.AnchorId is not Guid aid) return;
-        Stop(passageId);
         if (g.TabsOf(aid).Count <= 1) await RemoveAnchorAsync(g, aid);
         else await RemoveTabAsync(g, passageId);
     }
 
+    // Removal order matters for responsiveness: drop nodes from the in-memory tree and repaint
+    // first, then stop the runs and delete from the database.
+
     public async Task RemoveAnchorAsync(SessionGraph g, Guid anchorId)
     {
-        foreach (var t in g.TabsOf(anchorId)) Stop(t.Id);
         var (a, p) = g.RemoveAnchorTree(anchorId);
+        g.Notify();
         foreach (var id in p) Stop(id);
         await store.DeleteNodesAsync(a, p);
-        g.Notify();
     }
 
     public async Task RemoveTabAsync(SessionGraph g, Guid passageId)
     {
         if (!g.Passages.TryGetValue(passageId, out var tab) || tab.AnchorId is not Guid aid) return;
-        Stop(passageId);
         var (a, p) = g.RemovePassageTree(passageId);
-        foreach (var id in p) Stop(id);
-        await store.DeleteNodesAsync(a, p);
+        var removeAnchor = false;
         if (g.Anchors.TryGetValue(aid, out var anchor))
         {
             if (anchor.ActivePassageId == passageId) anchor.ActivePassageId = g.TabsOf(aid).LastOrDefault()?.Id;
-            if (anchor.ActivePassageId is null) await RemoveAnchorAsync(g, aid);
-            else await store.SaveAsync(anchor);
+            removeAnchor = anchor.ActivePassageId is null;
         }
         g.Notify();
+        foreach (var id in p) Stop(id);
+        await store.DeleteNodesAsync(a, p);
+        if (removeAnchor) await RemoveAnchorAsync(g, aid);
+        else if (anchor is not null) await store.SaveAsync(anchor);
     }
 
     private async Task RemoveChildrenAsync(SessionGraph g, Guid passageId)
@@ -569,12 +577,13 @@ public sealed partial class Engine(
         };
     }
 
+    /// <summary>Mode names from the browser → flags. "Ask" is carried by AskText, not stored as a mode.</summary>
     public static ExpandMode ParseModes(IEnumerable<string> names)
     {
         var m = ExpandMode.Explain;
         foreach (var n in names)
             if (Enum.TryParse<ExpandMode>(n, true, out var f)) m |= f;
-        return m;
+        return m & ~ExpandMode.Ask;
     }
 
     [GeneratedRegex(@"\[[\s\S]*\]")]

@@ -8,14 +8,15 @@ namespace MatryoshkaMind.Claude;
 /// <summary>Everything we say to the model lives here so tone and rules stay consistent.</summary>
 public static partial class Prompts
 {
-    private const string IllustrationRules = """
+    /// <summary>Illustration instructions, coloured with the user's current palette.</summary>
+    private static string IllustrationRules(ThemePalette t) => $"""
         Illustrations: when a picture genuinely helps (structure, flow, relationships, proportions, timelines,
         spatial or before/after ideas), include one as a fenced code block whose info string is `illustration`,
         containing a self-contained HTML fragment: inline SVG and/or HTML+CSS, optionally a small inline <script>
-        for interactivity. No external resources, fonts, or network calls. It renders in a sandboxed iframe on a
-        dark background (#1a0f19), full width of the reading column (≈ 640px max). Use width:100% / viewBox so it
-        scales. Palette: text #f3e6d8, muted #b9a3a8, lines rgba(243,230,216,.35), accents vermilion #e8463a,
-        gold #e9b44c, teal #2fb5a8, rose #e86fa0, cobalt #6f9bff, jade #7fd18b. Label parts clearly; keep it simple.
+        for interactivity. No external resources, fonts, or network calls. It renders in a sandboxed iframe on the
+        page background ({t.Bg}), full width of the reading column (≈ 640px max). Use width:100% / viewBox so it
+        scales. Palette: text {t.Text}, muted {t.Muted}, panels {t.Surface}, accents {t.Vermilion}, {t.Gold},
+        {t.Teal}, {t.Rose}, {t.Cobalt}, {t.Jade}. Label parts clearly; keep it simple.
         """;
 
     private const string StyleRules = """
@@ -26,7 +27,7 @@ public static partial class Prompts
 
     // ------------------------------------------------------------------ root
 
-    public static string RootSystem(string? profile, IReadOnlyCollection<string> knownTerms, bool library, bool web, string notesFolder)
+    public static string RootSystem(string? profile, IReadOnlyCollection<string> knownTerms, bool library, bool web, string notesFolder, ThemePalette theme)
     {
         var sb = new StringBuilder();
         sb.AppendLine("""
@@ -40,7 +41,7 @@ public static partial class Prompts
             Aim for the shortest answer that genuinely answers; typically 80–300 words unless the question demands more.
             """);
         sb.AppendLine(StyleRules);
-        sb.AppendLine(IllustrationRules);
+        sb.AppendLine(IllustrationRules(theme));
         sb.AppendLine("""
             You are the orchestrator of this conversation. Each earlier turn comes with a digest of what the user
             explored beneath your answer (the phrases they unpacked, how, and the gist they received) and what they
@@ -125,7 +126,7 @@ public static partial class Prompts
 
     // ------------------------------------------------------------- expansion
 
-    public static string ExpansionSystem(ExpandMode modes, string? ask, string? profile, IReadOnlyCollection<string> knownTerms)
+    public static string ExpansionSystem(ExpandMode modes, string? ask, string? profile, IReadOnlyCollection<string> knownTerms, ThemePalette theme)
     {
         var sb = new StringBuilder();
         sb.AppendLine("""
@@ -152,6 +153,8 @@ public static partial class Prompts
             modeLines.Add("ILLUSTRATE: an illustration is REQUIRED. Make the picture carry the explanation; keep surrounding text to a sentence or two of caption.");
         if (modes.HasFlag(ExpandMode.Restate))
             modeLines.Add("RESTATE: say the highlighted part again in fewer, different, plainer words — a fresh paraphrase, as if to a friend. Add nothing new unless required for clarity.");
+        if (modes.HasFlag(ExpandMode.Etymology))
+            modeLines.Add("ETYMOLOGY: explain why it's called this — the origin of the word or phrase: its roots (language, morphemes, literal meaning), who coined it and when if known, and how the name connects to what it means now. If it's an acronym or initialism, expand it and explain each part; if it's named after a person or place, say who/what and why. 1–2 short paragraphs. If the origin is uncertain, say so rather than inventing one.");
         if (!string.IsNullOrWhiteSpace(ask))
             modeLines.Add($"QUESTION: the user asks specifically, about the highlighted phrase: \"{ask}\". Answer that question directly.");
 
@@ -161,7 +164,7 @@ public static partial class Prompts
             foreach (var l in modeLines) sb.AppendLine("- " + l);
         }
 
-        sb.AppendLine(IllustrationRules);
+        sb.AppendLine(IllustrationRules(theme));
         sb.AppendLine("""
             Finally, on its own last line, write a hidden one-line gist for the user's personal glossary:
             <!--gist: a plain definition of the phrase as used here, at most 20 words-->
@@ -213,7 +216,7 @@ public static partial class Prompts
     public static string TitleUser(string question, string answer) =>
         $"Question: {question}\n\nStart of answer: {Truncate(StripIllustrations(answer), 600)}\n\nTitle:";
 
-    public static string RefoldSystem(string? profile, IReadOnlyCollection<string> knownTerms)
+    public static string RefoldSystem(string? profile, IReadOnlyCollection<string> knownTerms, ThemePalette theme)
     {
         var sb = new StringBuilder();
         sb.AppendLine("""
@@ -226,7 +229,7 @@ public static partial class Prompts
             Output only the rewritten explanation.
             """);
         sb.AppendLine(StyleRules);
-        sb.AppendLine(IllustrationRules);
+        sb.AppendLine(IllustrationRules(theme));
         AppendUserContext(sb, profile, knownTerms);
         return sb.ToString();
     }

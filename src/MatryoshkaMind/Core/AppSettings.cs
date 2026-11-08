@@ -12,11 +12,19 @@ public enum ExpandMode
     Brief = 2,
     Example = 4,
     Restate = 8,
+    Etymology = 16,
+    /// <summary>Hotkey-only: prompts for a custom question. Stored on the passage as AskText, never as a mode.</summary>
+    Ask = 32,
 }
 
 public static class ExpandModes
 {
-    public static readonly ExpandMode[] Hotkeyable = [ExpandMode.Illustrate, ExpandMode.Brief, ExpandMode.Example, ExpandMode.Restate];
+    public static readonly ExpandMode[] Hotkeyable =
+        [ExpandMode.Illustrate, ExpandMode.Brief, ExpandMode.Example, ExpandMode.Restate, ExpandMode.Etymology, ExpandMode.Ask];
+
+    /// <summary>Modes that can be requested directly (e.g. from a card's ＋ menu) — everything except Ask.</summary>
+    public static readonly ExpandMode[] Direct =
+        [ExpandMode.Explain, ExpandMode.Illustrate, ExpandMode.Brief, ExpandMode.Example, ExpandMode.Restate, ExpandMode.Etymology];
 
     public static string Label(ExpandMode m) => m switch
     {
@@ -25,6 +33,8 @@ public static class ExpandModes
         ExpandMode.Brief => "Brief",
         ExpandMode.Example => "Example",
         ExpandMode.Restate => "Restate",
+        ExpandMode.Etymology => "Origin",
+        ExpandMode.Ask => "Ask",
         _ => string.Join(" + ", Hotkeyable.Where(f => m.HasFlag(f)).Select(Label)),
     };
 
@@ -35,6 +45,8 @@ public static class ExpandModes
         ExpandMode.Brief => "Just the gist — a quick definition",
         ExpandMode.Example => "A concrete toy example",
         ExpandMode.Restate => "Say it again in fewer / different words",
+        ExpandMode.Etymology => "Why is it called this? — word / name origin",
+        ExpandMode.Ask => "Ask anything — type your own question about it",
         _ => Label(m),
     };
 
@@ -45,6 +57,8 @@ public static class ExpandModes
         ExpandMode.Brief => "✂",
         ExpandMode.Example => "◆",
         ExpandMode.Restate => "↻",
+        ExpandMode.Etymology => "❦",
+        ExpandMode.Ask => "?",
         _ => "✦",
     };
 }
@@ -73,6 +87,8 @@ public sealed class AppSettings
         [ExpandMode.Brief] = "Control",
         [ExpandMode.Example] = "Alt",
         [ExpandMode.Restate] = "Control+Shift",
+        [ExpandMode.Etymology] = "KeyE",
+        [ExpandMode.Ask] = "KeyQ",
     };
 
     // ---- library ------------------------------------------------------------
@@ -96,6 +112,9 @@ public sealed class AppSettings
     public bool TreeMapOpen { get; set; } = true;
     public bool HighlightKnownTerms { get; set; } = true;
     public bool FirstRunDone { get; set; }
+
+    // ---- look -----------------------------------------------------------------
+    public ThemePalette Theme { get; set; } = ThemePresets.Default.Clone();
 
     public AppSettings Clone() =>
         JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(this, SettingsService.Json), SettingsService.Json)!;
@@ -150,6 +169,14 @@ public sealed class SettingsService
         {
             s = new();
         }
+
+        // Settings files from older versions: add bindings for modes that didn't exist yet
+        // (an empty string means the user deliberately unbound it, so leave those alone).
+        var changed = false;
+        foreach (var (mode, binding) in AppSettings.DefaultHotkeys())
+            if (!s.Hotkeys.ContainsKey(mode)) { s.Hotkeys[mode] = binding; changed = true; }
+        s.Theme ??= ThemePresets.Default.Clone();
+        if (changed) File.WriteAllText(_paths.SettingsFile, JsonSerializer.Serialize(s, Json));
 
         if (!s.FirstRunDone)
         {

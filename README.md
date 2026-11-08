@@ -17,11 +17,14 @@ Everything is configured in the app (**Settings**), not in config files. State l
 
 | Gesture | What happens |
 | --- | --- |
-| drag-highlight | Unpack in simpler, more fundamental terms |
+| drag-highlight | Unpack in simpler, more fundamental terms (selections snap to whole words; the live preview shows exactly what will be sent) |
 | hold **Shift** while releasing | …as an illustration |
 | hold **Ctrl** | …just the gist / a quick definition |
 | hold **Alt** | …as a concrete toy example |
 | hold **Ctrl+Shift** | …restated in fewer / different words |
+| hold **E** | …its origin: why is it called this? (etymology, acronym expansion, eponym) |
+| hold **Q** | Ask anything: a popup takes your own question about the phrase (combines with other modes) |
+| **Esc** or **right-click** while still dragging | Abandon the highlight; nothing is sent |
 | **Esc**, **Ctrl+C**, or the ✕ cancel chip (first 6 s) | Undo an accidental unpack (Ctrl+C also copies the text) |
 | click a highlighted phrase | Fold / unfold its card |
 
@@ -30,6 +33,8 @@ Bindings are editable in Settings → Highlight gestures; any key works (not jus
 Each card has tabs (several takes on the same phrase), **＋** for another mode, **?** to type your own question about the phrase, **✓** to mark it understood, **⤢** to zoom in with a breadcrumb trail, and ↻ / ✕. Keyboard: `↑/↓` (or `j/k`) move between cards, `←/→` fold/unfold, `Enter` toggles, `z` zooms, `g` marks understood, `/` focuses the composer.
 
 Per answer: **Re-fold** (rewrite the answer weaving in everything you unpacked), **Quiz me** (three understanding checks), **Export** / **Save to library** (Markdown study notes), plus the **Doll map** side panel showing every tree with explored/understood status.
+
+**Palette** (Settings): seven named themes (Lacquered Matryoshka, Khokhloma, Gzhel Porcelain, Abyssal Glow, Moss & Ember, Neon Dusk, Ink & Saffron), and every one of the ten key colours is editable; everything else (raised panels, borders, gold leaf, highlight tints, the folk pattern, the dolls, even generated illustrations) derives from them.
 
 The **Glossary** collects every short phrase you've unpacked; those terms get a dotted underline wherever they reappear (hover to recall your gist), and the model is told you already know them.
 

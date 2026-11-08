@@ -31,7 +31,9 @@ public sealed class ChatContext
             u = a.Understood,
         }));
 
-    public static string IllustrationDoc(string frameId, string content) => $$"""
+    public string IllustrationDoc(string frameId, string content) => BuildIllustrationDoc(frameId, content, Settings().Theme);
+
+    public static string BuildIllustrationDoc(string frameId, string content, ThemePalette theme) => $$"""
         <!doctype html><html><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:">
         <style>
@@ -41,6 +43,7 @@ public sealed class ChatContext
         body{padding:14px 16px;overflow-x:auto;display:flow-root}
         svg{max-width:100%;height:auto}
         text{fill:#f3e6d8}
+        {{theme.IllustrationCss()}}
         </style></head><body>
         {{content}}
         <script>(function(){var id="{{frameId}}";function post(){var b=document.body,h=b.scrollHeight;for(var i=0;i<b.children.length;i++){var r=b.children[i].getBoundingClientRect();h=Math.max(h,r.bottom+window.scrollY+16)}parent.postMessage({mmFrame:id,h:Math.ceil(h)},"*")}try{new ResizeObserver(post).observe(document.body)}catch(e){}window.addEventListener("load",post);setTimeout(post,50);setTimeout(post,400);post()})();</script>

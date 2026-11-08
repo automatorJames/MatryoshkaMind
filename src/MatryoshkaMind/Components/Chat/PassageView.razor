@@ -49,7 +49,7 @@
                 else
                 {
                     var frameId = $"{Passage.Id:N}-{b.Index}";
-                    <iframe sandbox="allow-scripts" data-frame="@frameId" srcdoc="@ChatContext.IllustrationDoc(frameId, b.Html)" title="Illustration" loading="lazy"></iframe>
+                    <iframe sandbox="allow-scripts" data-frame="@frameId" srcdoc="@Ctx.IllustrationDoc(frameId, b.Html)" title="Illustration" loading="lazy"></iframe>
                 }
             </figure>
             @Cards(b.Index, anchors, lastIndex)

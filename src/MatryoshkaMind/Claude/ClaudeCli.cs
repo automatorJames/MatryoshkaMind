@@ -84,10 +84,12 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
         }
 
         proc.BeginErrorReadLine();
-        await using var reg = ct.Register(() =>
+        // Killing a process tree on Windows enumerates every process and can take a second or more,
+        // so never do it on the cancelling thread (that thread is usually updating the UI).
+        await using var reg = ct.Register(() => _ = Task.Run(() =>
         {
             try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { /* already gone */ }
-        });
+        }));
 
         try
         {

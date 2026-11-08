@@ -77,7 +77,7 @@ public sealed class Passage
     [NotMapped] public bool IsBusy => Status is PassageStatus.Queued or PassageStatus.Streaming;
 
     public string TabLabel => AskText is { Length: > 0 } ask
-        ? "“" + (ask.Length > 28 ? ask[..28] + "…" : ask) + "”"
+        ? "“" + (ask.Length > 28 ? ask[..28] + "…" : ask) + "”" + (Modes != ExpandMode.Explain ? " · " + ExpandModes.Label(Modes) : "")
         : ExpandModes.Label(Modes);
 }
 

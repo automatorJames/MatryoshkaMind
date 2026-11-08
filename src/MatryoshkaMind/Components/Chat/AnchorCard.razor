@@ -78,7 +78,7 @@
     [Parameter] public int Depth { get; set; } = 1;
     [Parameter] public bool Zoomed { get; set; }
 
-    private static readonly ExpandMode[] AllModes = [ExpandMode.Explain, .. ExpandModes.Hotkeyable];
+    private static readonly ExpandMode[] AllModes = ExpandModes.Direct;
     private bool menuOpen, askOpen, confirmRemove;
     private string askText = "";
     private ElementReference askInput;

@@ -1,0 +1,6 @@
+@* Injects the active palette as CSS custom properties (plus the ::highlight rules that can't use var()). *@
+<style id="mm-theme">@((MarkupString)Palette.ToCss())</style>
+
+@code {
+    [Parameter, EditorRequired] public ThemePalette Palette { get; set; } = default!;
+}

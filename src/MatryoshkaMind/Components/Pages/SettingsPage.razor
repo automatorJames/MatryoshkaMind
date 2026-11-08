@@ -112,6 +112,65 @@
     </section>
 
     <section class="mm-panel">
+        <h2><span class="g">❀</span>Palette</h2>
+        <p class="mm-hint">Pick a starting point, then tune any of the ten key colours — everything else (raised panels, borders, gold-leaf gradients, highlight tints, the folk pattern, the dolls) is derived from them. Changes apply live.</p>
+        <div class="mm-presets">
+            @foreach (var preset in ThemePresets.All)
+            {
+                var on = S.Theme.SameColors(preset);
+                <button class="mm-preset @(on ? "on" : "")" style="background:@preset.Bg; color:@preset.Text" @onclick="() => ApplyPreset(preset)">
+                    <span class="n">@preset.Name</span>
+                    <span class="mm-swatches">
+                        <i style="background:@preset.Surface"></i>
+                        @foreach (var c in preset.DepthColors) { <i style="background:@c"></i> }
+                    </span>
+                </button>
+            }
+        </div>
+
+        <div class="mm-row">
+            <b>@S.Theme.Name</b>
+            @if (BasePreset is { } bp && !S.Theme.SameColors(bp))
+            {
+                <button class="mm-link-btn" @onclick="() => ApplyPreset(bp)">reset to @bp.Name</button>
+            }
+        </div>
+
+        <div class="mm-color-grid">
+            @foreach (var slot in ThemePalette.Slots)
+            {
+                var value = S.Theme.Get(slot.Key);
+                <label class="mm-color">
+                    <input type="color" value="@value" @oninput="e => SetColor(slot.Key, e.Value?.ToString())" />
+                    <span class="t"><b>@slot.Label</b><small>@slot.Role</small></span>
+                    <input class="hex" value="@value" @onchange="e => SetColor(slot.Key, e.Value?.ToString())" spellcheck="false" />
+                </label>
+            }
+        </div>
+
+        <div class="mm-row">
+            <label class="mm-range">Film grain
+                <input type="range" min="0" max="0.12" step="0.005" value="@S.Theme.Grain.ToString(System.Globalization.CultureInfo.InvariantCulture)" @oninput="SetGrain" />
+            </label>
+            <label class="mm-check">
+                <input type="checkbox" checked="@S.Theme.Pattern" @onchange="e => EditTheme(t => t.Pattern = (bool)e.Value!)" />
+                <span>Folk-flower background pattern</span>
+            </label>
+        </div>
+
+        <div class="mm-theme-preview">
+            <span class="mm-hint">Nesting depths:</span>
+            @for (var d = 1; d <= 6; d++)
+            {
+                <span class="mm-chip c@(d)"><span class="mm-chip-doll"></span><span class="mm-chip-text">depth @d</span></span>
+            }
+            <button class="mm-btn small">Primary</button>
+            <a href="#" @onclick:preventDefault>a link</a>
+            <span class="mm-badge">badge</span>
+        </div>
+    </section>
+
+    <section class="mm-panel">
         <h2><span class="g">❧</span>Library</h2>
         <p class="mm-hint">Folders MatryoshkaMind may read (read-only) to search, recall and aggregate your own documents. It can only <i>create</i> new Markdown notes, inside a “@S.NotesFolderName” subfolder of the first folder.</p>
         <label class="mm-check">
@@ -235,6 +294,34 @@
     private void OnSummaries() => InvokeAsync(StateHasChanged);
 
     private void Set(Action<AppSettings> f) => Settings.Update(f);
+
+    // ---- palette ----
+    private ThemePalette? BasePreset =>
+        ThemePresets.All.FirstOrDefault(p => S.Theme.Name == p.Name || S.Theme.Name == p.Name + " (custom)");
+
+    private void ApplyPreset(ThemePalette preset) => Set(s => s.Theme = preset.Clone());
+
+    private void EditTheme(Action<ThemePalette> edit) => Set(s =>
+    {
+        var t = s.Theme.Clone();
+        edit(t);
+        // Diverging from a preset turns it into a custom variant of that preset.
+        var basePreset = ThemePresets.All.FirstOrDefault(p => t.Name == p.Name);
+        if (basePreset is not null && !t.SameColors(basePreset)) t.Name = basePreset.Name + " (custom)";
+        s.Theme = t;
+    });
+
+    private void SetColor(string key, string? value)
+    {
+        if (ThemePalette.NormalizeHex(value) is not { } hex) return;
+        EditTheme(t => t.Set(key, hex));
+    }
+
+    private void SetGrain(ChangeEventArgs e)
+    {
+        if (double.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var g))
+            EditTheme(t => t.Grain = Math.Clamp(g, 0, 0.15));
+    }
 
     private void SetExecutable(ChangeEventArgs e) =>
         Set(s => s.ClaudeExecutable = e.Value?.ToString() is { Length: > 0 } v ? v.Trim().Trim('"') : "claude");
