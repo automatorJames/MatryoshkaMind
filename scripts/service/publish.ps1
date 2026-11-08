@@ -10,12 +10,21 @@
 .PARAMETER NoStart
     Leave it stopped afterwards, even if it was running.
 
+.PARAMETER Force
+    Publish even while answers are being generated (they're saved as Stopped, with Regenerate). Without it, the
+    publish waits for running answers to finish and gives up, changing nothing, if they don't.
+
+.PARAMETER WaitForJobsSeconds
+    How long to wait for running answers before giving up (default 120).
+
 .EXAMPLE
     .\scripts\service\publish.ps1
 #>
 param(
     [string]$Root = 'C:\MatryoshkaMind',
-    [switch]$NoStart
+    [switch]$NoStart,
+    [switch]$Force,
+    [int]$WaitForJobsSeconds = 120
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +36,23 @@ $app = Join-Path $Root 'app'
 $exe = Join-Path $app 'MatryoshkaMind.exe'
 
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+# The service's process, by id: a non-elevated shell can't read a service process's path, and the process
+# outlives the moment the service reports Stopped by a second or two (it would lock the files being replaced).
+$servicePid = (Get-CimInstance Win32_Service -Filter "Name='$serviceName'" -ErrorAction SilentlyContinue).ProcessId
+# Don't cut off an answer that's being written: wait for running Claude jobs (the service's claude.exe children).
+if ($servicePid -and -not $Force) {
+    $busy = { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$servicePid AND Name='claude.exe'") }
+    $deadline = (Get-Date).AddSeconds($WaitForJobsSeconds)
+    $jobs = & $busy
+    if ($jobs.Count -gt 0) { Write-Host "Waiting for $($jobs.Count) running answer(s) to finish (up to $WaitForJobsSeconds s; -Force skips this)..." }
+    while ($jobs.Count -gt 0 -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 2
+        $jobs = & $busy
+    }
+    if ($jobs.Count -gt 0) {
+        throw "MatryoshkaMind is still generating $($jobs.Count) answer(s); nothing was changed. Try again shortly, or use -Force (they'd be saved as Stopped, with Regenerate)."
+    }
+}
 $running = @(Get-CimInstance Win32_Process -Filter "Name='MatryoshkaMind.exe'" | Where-Object { $_.ExecutablePath -eq $exe })
 $wasRunning = ($service -and $service.Status -ne 'Stopped') -or $running.Count -gt 0
 if ($service -and $service.Status -ne 'Stopped') {
@@ -40,6 +66,7 @@ if ($service -and $service.Status -ne 'Stopped') {
     $stopwatch = [Diagnostics.Stopwatch]::StartNew()
     # A stop is graceful: running Claude jobs are stopped and saved (a few seconds at most).
     $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
+    if ($servicePid) { Wait-Process -Id $servicePid -Timeout 30 -ErrorAction SilentlyContinue }
     Write-Host ("Stopped in {0:0.0} s." -f $stopwatch.Elapsed.TotalSeconds)
 }
 # Anything else running the published exe (by path, so a dev instance isn't touched) would lock its files.

@@ -32,11 +32,14 @@ uninstall and install again).
 .\scripts\service\publish.ps1    # stop if running, publish, start again if it was running
 ```
 
+If answers are being generated, the publish waits for them (up to two minutes) rather than cutting them off, and
+gives up without changing anything if they're still going; `-Force` publishes anyway (they're saved as *Stopped*).
+
 ## Day to day
 
 - `Start-Service MatryoshkaMind` / `Stop-Service MatryoshkaMind` (no elevation), Services, or your hotkey. It starts
-  with Windows. A stop is graceful: running Claude jobs are stopped and their passages saved as *Stopped*, with
-  *Regenerate* on them.
+  with Windows. A stop is graceful and quick (10 s at most): running Claude jobs are stopped and their passages saved
+  as *Stopped*, with *Regenerate* on them.
 - **One instance per data folder.** An instance refuses to start on a data folder another is using (`instance.lock`
   in it). A debugging session (Visual Studio or `dotnet run`, http://localhost:5218) is the *Development* instance and
   uses its own `%LOCALAPPDATA%\MatryoshkaMind.Dev`, so it runs side by side with the service.

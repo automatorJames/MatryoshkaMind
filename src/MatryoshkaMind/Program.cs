@@ -16,6 +16,9 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     ContentRootPath = WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null,
 });
 builder.Services.AddWindowsService(o => o.ServiceName = "MatryoshkaMind"); // no-op when not a service; logs to the event log when it is
+// Open browser tabs hold live (SignalR) connections that the server would otherwise wait the default 30 s for;
+// `net stop` and hotkeys give up around 20 s. Running Claude jobs get the first few seconds to save (below).
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(10));
 
 // Local, single-user app: loopback only. The service passes --urls; a dev run gets launchSettings' URL;
 // otherwise MM_PORT or 5217.
@@ -111,6 +114,6 @@ app.Lifetime.ApplicationStarted.Register(() =>
 
 // A stop is graceful: running Claude jobs are stopped and their passages saved as "Stopped".
 app.Lifetime.ApplicationStopping.Register(() =>
-    app.Services.GetRequiredService<Engine>().ShutdownAsync(TimeSpan.FromSeconds(8)).GetAwaiter().GetResult());
+    app.Services.GetRequiredService<Engine>().ShutdownAsync(TimeSpan.FromSeconds(6)).GetAwaiter().GetResult());
 
 app.Run();
