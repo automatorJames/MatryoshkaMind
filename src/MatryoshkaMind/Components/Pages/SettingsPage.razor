@@ -61,45 +61,10 @@
     </section>
 
     <section class="mm-panel">
-        <h2><span class="g">⌨</span>Highlight gestures</h2>
-        <p class="mm-hint">Hold a key (or chord — any key works, not just modifiers) while releasing a drag-highlight. Holding several bindings combines their modes; a chord wins over its parts (Ctrl+Shift beats Ctrl and Shift).</p>
-        <div class="mm-hotkeys">
-            <div class="mm-hotkey">
-                <span class="g">◉</span>
-                <span class="n">Explain <small>@ExpandModes.Describe(ExpandMode.Explain)</small></span>
-                <span class="keys"><kbd>no key</kbd></span>
-            </div>
-            @foreach (var m in ExpandModes.Hotkeyable)
-            {
-                var binding = S.Hotkeys.GetValueOrDefault(m, "");
-                var dup = S.Hotkeys.Where(kv => kv.Key != m && kv.Value == binding && binding != "").Select(kv => ExpandModes.Label(kv.Key)).FirstOrDefault();
-                <div class="mm-hotkey @(capturing == m ? "capturing" : "")">
-                    <span class="g">@ExpandModes.Glyph(m)</span>
-                    <span class="n">@ExpandModes.Label(m) <small>@ExpandModes.Describe(m)</small></span>
-                    <span class="keys">
-                        @if (capturing == m)
-                        {
-                            <span class="mm-capture">press keys… (Esc cancels)</span>
-                        }
-                        else if (binding.Length == 0)
-                        {
-                            <kbd class="none">unbound</kbd>
-                        }
-                        else
-                        {
-                            @foreach (var k in Composer.Pretty(binding).Split(" + ")) { <kbd>@k</kbd> }
-                        }
-                        @if (dup is not null) { <span class="mm-warn">same as @dup</span> }
-                    </span>
-                    <span class="mm-row">
-                        <button class="mm-btn small ghost" @onclick="() => Capture(m)" disabled="@(capturing is not null)">Change</button>
-                        <button class="mm-link-btn" @onclick="() => Set(s => s.Hotkeys[m] = string.Empty)">clear</button>
-                    </span>
-                </div>
-            }
-        </div>
+        <h2><span class="g">⌨</span>Highlight modes</h2>
+        <p class="mm-hint">Each mode is a piece of guidance for the unpacker, triggered by holding its key (or chord — any key works, not just modifiers) while releasing a drag-highlight. Holding several keys combines their modes; a chord wins over its parts (Ctrl+Shift beats Ctrl and Shift). Every enabled mode also appears in each card's ＋ menu. Edit the built-ins or add your own.</p>
+        <ModeEditor />
         <div class="mm-row">
-            <button class="mm-btn small ghost" @onclick="() => Set(s => s.Hotkeys = AppSettings.DefaultHotkeys())">Reset to defaults</button>
             <label class="mm-inline">Cancel window
                 <input type="number" min="2" max="30" value="@S.CancelWindowSeconds" @onchange="e => Set(s => s.CancelWindowSeconds = Int(e, 6, 2, 30))" /> s
                 <small>(Esc / Ctrl+C / the cancel chip undo an accidental unpack)</small>
@@ -277,7 +242,6 @@
 
 @code {
     private AppSettings S => Settings.Current;
-    private ExpandMode? capturing;
     private string newDir = "", newExt = "", exclusions = "", profile = "", savedProfile = "";
     private string? dirError, profileMsg;
     private bool drafting, showEvidence;
@@ -335,15 +299,6 @@
     private static double Dbl(ChangeEventArgs e, double fallback, double min) =>
         Math.Max(min, double.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : fallback);
 
-    private async Task Capture(ExpandMode m)
-    {
-        capturing = m;
-        StateHasChanged();
-        var binding = await JS.InvokeAsync<string?>("mm.captureHotkey");
-        capturing = null;
-        if (!string.IsNullOrEmpty(binding))
-            Set(s => s.Hotkeys[m] = binding);
-    }
 
     private void AddDir()
     {

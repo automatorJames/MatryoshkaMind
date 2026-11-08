@@ -30,7 +30,7 @@ To run it as a Windows service (published Release build on http://localhost:5217
 | **Esc**, **Ctrl+C**, or the ✕ cancel chip (first 6 s) | Undo an accidental unpack (Ctrl+C also copies the text) |
 | click a highlighted phrase | Fold / unfold its card |
 
-Bindings are editable in Settings → Highlight gestures; any key works (not just modifiers), and held bindings combine (Shift+Alt = illustrated example). A chord beats its parts.
+Modes are data, editable in Settings → Highlight modes: each is a guidance snippet for the unpacker plus a name, glyph, description and key. Edit the built-ins (with reset), add your own (they work with keys, chords and every card's ＋ menu), reorder, or disable them. Bindings: any key works (not just modifiers), and held bindings combine (Shift+Alt = illustrated example). A chord beats its parts.
 
 Each card has tabs (several takes on the same phrase), **＋** for another mode, **?** to type your own question about the phrase, **✓** to mark it understood, **⤢** to zoom in with a breadcrumb trail, and ↻ / ✕. Keyboard: `↑/↓` (or `j/k`) move between cards, `←/→` fold/unfold, `Enter` toggles, `z` zooms, `g` marks understood, `/` focuses the composer.
 

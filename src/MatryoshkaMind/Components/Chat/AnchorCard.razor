@@ -18,8 +18,8 @@
         <nav class="mm-tabs" role="tablist">
             @foreach (var t in tabs)
             {
-                <button role="tab" class="mm-tab @(t.Id == active?.Id ? "on" : "")" @onclick="() => Select(t)" title="@(t.AskText ?? ExpandModes.Describe(t.Modes))">
-                    <span class="g">@(t.AskText is null ? ExpandModes.Glyph(t.Modes) : "?")</span>@t.TabLabel
+                <button role="tab" class="mm-tab @(t.Id == active?.Id ? "on" : "")" @onclick="() => Select(t)" title="@(t.AskText ?? TabDescription(t))">
+                    <span class="g">@t.TabGlyph</span>@t.TabLabel
                     @if (t.IsBusy) { <span class="mm-spin"></span> }
                 </button>
             }
@@ -28,9 +28,10 @@
                 @if (menuOpen)
                 {
                     <span class="mm-add-menu">
-                        @foreach (var m in AllModes)
+                        <button @onclick="() => AddTab(null)"><span class="g">@GuidanceModes.ExplainGlyph</span>@GuidanceModes.ExplainLabel<small>@GuidanceModes.ExplainDescription</small></button>
+                        @foreach (var m in MenuModes)
                         {
-                            <button @onclick="() => AddTab(m)"><span class="g">@ExpandModes.Glyph(m)</span>@ExpandModes.Label(m)<small>@ExpandModes.Describe(m)</small></button>
+                            <button @onclick="() => AddTab(m)"><span class="g">@m.Glyph</span>@m.Name<small>@m.Description</small></button>
                         }
                         <button @onclick="OpenAsk"><span class="g">?</span>Ask about it<small>Type your own question about this phrase</small></button>
                     </span>
@@ -78,7 +79,16 @@
     [Parameter] public int Depth { get; set; } = 1;
     [Parameter] public bool Zoomed { get; set; }
 
-    private static readonly ExpandMode[] AllModes = ExpandModes.Direct;
+    /// <summary>Every enabled mode, built-in or custom, in the user's order ("Ask" has its own entry below).</summary>
+    private IEnumerable<GuidanceMode> MenuModes => Ctx.Settings().Modes.Where(m => m.Enabled && !m.IsAsk);
+
+    private string TabDescription(Passage t)
+    {
+        var ids = GuidanceModes.SplitKey(t.ModeIds);
+        if (ids.Length == 0) return GuidanceModes.ExplainDescription;
+        var known = GuidanceModes.Resolve(Ctx.Settings().Modes, ids);
+        return known.Count == ids.Length ? string.Join(" · ", known.Select(m => m.Description)) : t.TabLabel;
+    }
     private bool menuOpen, askOpen, confirmRemove;
     private string askText = "";
     private ElementReference askInput;
@@ -137,12 +147,14 @@
 
     private Task ToggleZoom() => Ctx.Zoom(Anchor);
 
-    private async Task AddTab(ExpandMode m)
+    private async Task AddTab(GuidanceMode? m)
     {
         menuOpen = false;
-        var existing = Ctx.Graph.TabsOf(Anchor.Id).FirstOrDefault(t => t.Modes == m && t.AskText is null);
+        IReadOnlyList<GuidanceMode> modes = m is null ? [] : [m];
+        var key = GuidanceModes.Key(modes.Select(x => x.Id));
+        var existing = Ctx.Graph.TabsOf(Anchor.Id).FirstOrDefault(t => t.ModeIds == key && t.AskText is null);
         if (existing is not null) await Select(existing);
-        else await Ctx.Engine.AddTabAsync(Ctx.Graph, Anchor, m);
+        else await Ctx.Engine.AddTabAsync(Ctx.Graph, Anchor, modes);
     }
 
     private void OpenAsk()

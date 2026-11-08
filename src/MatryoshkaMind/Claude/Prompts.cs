@@ -110,7 +110,7 @@ public static partial class Prompts
             foreach (var a in g.AnchorsOf(passageId))
             {
                 var tabs = g.TabsOf(a.Id);
-                var how = string.Join(", ", tabs.Select(p => p.AskText is { Length: > 0 } q ? $"asked \"{q}\"" : ExpandModes.Label(p.Modes).ToLowerInvariant()));
+                var how = string.Join(", ", tabs.Select(p => p.AskText is { Length: > 0 } q ? $"asked \"{q}\"" : p.TabLabel.ToLowerInvariant()));
                 var gist = tabs.Select(p => p.Gist).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
                 sb.Append(new string(' ', depth * 2)).Append($"- unpacked \"{a.Text}\" ({how})");
                 if (gist is not null) sb.Append($" → {gist}");
@@ -126,7 +126,7 @@ public static partial class Prompts
 
     // ------------------------------------------------------------- expansion
 
-    public static string ExpansionSystem(ExpandMode modes, string? ask, string? profile, IReadOnlyCollection<string> knownTerms, ThemePalette theme)
+    public static string ExpansionSystem(IReadOnlyList<GuidanceMode> modes, string? ask, string? profile, IReadOnlyCollection<string> knownTerms, ThemePalette theme)
     {
         var sb = new StringBuilder();
         sb.AppendLine("""
@@ -145,16 +145,9 @@ public static partial class Prompts
         sb.AppendLine(StyleRules);
 
         var modeLines = new List<string>();
-        if (modes.HasFlag(ExpandMode.Brief))
-            modeLines.Add("BRIEF: the user just wants the gist — a plain definition in 1–2 sentences (≤ 45 words). No deep dive, no caveats.");
-        if (modes.HasFlag(ExpandMode.Example))
-            modeLines.Add("EXAMPLE: lead with one concrete toy example that makes it click — small numbers, everyday objects, or a tiny scenario. Then, in a sentence or two, map the example back to the phrase.");
-        if (modes.HasFlag(ExpandMode.Illustrate))
-            modeLines.Add("ILLUSTRATE: an illustration is REQUIRED. Make the picture carry the explanation; keep surrounding text to a sentence or two of caption.");
-        if (modes.HasFlag(ExpandMode.Restate))
-            modeLines.Add("RESTATE: say the highlighted part again in fewer, different, plainer words — a fresh paraphrase, as if to a friend. Add nothing new unless required for clarity.");
-        if (modes.HasFlag(ExpandMode.Etymology))
-            modeLines.Add("ETYMOLOGY: explain why it's called this — the origin of the word or phrase: its roots (language, morphemes, literal meaning), who coined it and when if known, and how the name connects to what it means now. If it's an acronym or initialism, expand it and explain each part; if it's named after a person or place, say who/what and why. 1–2 short paragraphs. If the origin is uncertain, say so rather than inventing one.");
+        // Each active mode contributes its (user-editable) guidance, in the user's configured order.
+        foreach (var m in modes.Where(m => !string.IsNullOrWhiteSpace(m.Guidance)))
+            modeLines.Add($"{m.Name.ToUpperInvariant()}: {Truncate(m.Guidance.Trim(), GuidanceModes.MaxGuidanceLength)}");
         if (!string.IsNullOrWhiteSpace(ask))
             modeLines.Add($"QUESTION: the user asks specifically, about the highlighted phrase: \"{ask}\". Answer that question directly.");
 

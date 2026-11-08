@@ -58,7 +58,11 @@ public sealed class Passage
     /// <summary>Null for root answers / re-folds; otherwise the anchor this passage is a tab of.</summary>
     public Guid? AnchorId { get; set; }
     public PassageKind Kind { get; set; }
-    public ExpandMode Modes { get; set; }
+    /// <summary>Canonical comma-separated guidance-mode ids ("" = plain Explain). See <see cref="GuidanceModes.Key"/>.</summary>
+    public string ModeIds { get; set; } = "";
+    /// <summary>Label and glyph as they were when the tab was made, so renaming or deleting a mode never orphans it.</summary>
+    public string? ModeLabel { get; set; }
+    public string? ModeGlyph { get; set; }
     /// <summary>Free-form "ask about this" question, when the tab came from the ask box.</summary>
     public string? AskText { get; set; }
     public string Markdown { get; set; } = "";
@@ -76,9 +80,13 @@ public sealed class Passage
 
     [NotMapped] public bool IsBusy => Status is PassageStatus.Queued or PassageStatus.Streaming;
 
+    [NotMapped] public bool IsPlainExplain => ModeIds.Length == 0 && string.IsNullOrEmpty(AskText);
+
     public string TabLabel => AskText is { Length: > 0 } ask
-        ? "“" + (ask.Length > 28 ? ask[..28] + "…" : ask) + "”" + (Modes != ExpandMode.Explain ? " · " + ExpandModes.Label(Modes) : "")
-        : ExpandModes.Label(Modes);
+        ? "“" + (ask.Length > 28 ? ask[..28] + "…" : ask) + "”" + (ModeIds.Length > 0 ? " · " + (ModeLabel ?? ModeIds) : "")
+        : ModeLabel ?? GuidanceModes.ExplainLabel;
+
+    public string TabGlyph => AskText is { Length: > 0 } ? "?" : ModeGlyph ?? GuidanceModes.ExplainGlyph;
 }
 
 public sealed class Anchor

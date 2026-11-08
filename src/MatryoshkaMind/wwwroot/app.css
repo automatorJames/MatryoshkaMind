@@ -1154,6 +1154,41 @@ body.mm-dragging .mm-passage::selection { background: transparent; color: inheri
 .mm-range input[type=range] { accent-color: var(--gold); padding: 0; }
 
 
+
+/* ------------------------------------------------------------ mode editor */
+
+.mm-modes { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.mm-mode { border-radius: 12px; background: rgba(0, 0, 0, .2); border: 1px solid var(--line); transition: border-color .15s, opacity .15s; }
+.mm-mode.open { border-color: color-mix(in srgb, var(--gold) 40%, transparent); }
+.mm-mode.capturing { border-color: color-mix(in srgb, var(--gold) 60%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 12%, transparent); }
+.mm-mode.disabled .mm-mode-row > .g, .mm-mode.disabled .mm-mode-name, .mm-mode.disabled .keys { opacity: .45; }
+.mm-mode-row { display: grid; grid-template-columns: 26px minmax(180px, 1fr) minmax(130px, auto) auto; align-items: center; gap: 12px; padding: 8px 12px; }
+.mm-mode-row > .g { color: var(--gold); font-size: 1.1rem; text-align: center; }
+.mm-mode-row .n { font-weight: 600; text-align: left; }
+.mm-mode-row .n small { display: block; color: var(--faint); font-weight: 400; font-size: .8rem; }
+.mm-mode-name { background: none; border: none; padding: 0; color: inherit; }
+.mm-mode-name:hover { color: var(--gold); }
+.mm-mode-name .mm-badge { margin-left: 6px; vertical-align: 1px; }
+.mm-mode-row .keys { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.mm-mode-row kbd.none { color: var(--faint); font-style: italic; }
+.mm-mode-actions { display: flex; align-items: center; gap: 2px; }
+.mm-mode-actions .mm-btn { margin-right: 4px; }
+.mm-mode-edit { padding: 4px 14px 12px 50px; border-top: 1px dashed var(--line2); animation: mm-rise .2s ease both; }
+.mm-mode-fields { display: grid; grid-template-columns: 70px 220px 1fr; gap: 10px; margin: 10px 0; }
+.mm-mode-fields label, .mm-mode-guidance { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; font-weight: 600; }
+.mm-mode-fields small, .mm-mode-guidance small { color: var(--faint); font-weight: 400; }
+.mm-mode-fields .glyph input { text-align: center; font-size: 1.1rem; }
+.mm-mode-guidance { position: relative; }
+.mm-mode-guidance textarea { font-size: .9rem; }
+.mm-mode-guidance .count { align-self: flex-end; font: .7rem var(--mono); }
+
+.mm-switch { position: relative; display: inline-block; width: 34px; height: 20px; margin: 0 4px; cursor: pointer; }
+.mm-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.mm-switch span { position: absolute; inset: 0; border-radius: 999px; background: var(--line2); transition: background .2s; }
+.mm-switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform .2s; }
+.mm-switch input:checked + span { background: color-mix(in srgb, var(--jade) 70%, transparent); }
+.mm-switch input:checked + span::after { transform: translateX(14px); }
+
 /* depth paints — last, so they win over component defaults like .mm-card { --cc } */
 .c1 { --cc: var(--vermilion); }
 .c2 { --cc: var(--gold); }

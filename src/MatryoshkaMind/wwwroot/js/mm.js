@@ -562,9 +562,9 @@ window.mm = (() => {
       if (!d) { paintPreview(null); return; }
       const modes = activeModes(e);
       sel.removeAllRanges();
-      if (modes.includes("Ask")) {
+      if (modes.includes("ask")) {
         paintPreview(d.range); // keep the phrase lit while the user types
-        openAsk(d.info, modes.filter(m => m !== "Ask"), e.clientX, e.clientY);
+        openAsk(d.info, modes.filter(m => m !== "ask"), e.clientX, e.clientY);
         return;
       }
       paintPreview(null);
@@ -644,7 +644,7 @@ window.mm = (() => {
   function unlockAskWhenReleased() {
     if (!askBox) return;
     // Unlock once the Ask chord's keys are up (other stray keys don't matter).
-    const askKeys = (hotkeys.Ask || "").split("+").filter(Boolean);
+    const askKeys = (hotkeys.ask || "").split("+").filter(Boolean);
     if (askKeys.some(k => held.has(k))) return;
     const input = askBox.querySelector("input");
     if (input.readOnly) { input.readOnly = false; input.value = ""; input.focus(); }

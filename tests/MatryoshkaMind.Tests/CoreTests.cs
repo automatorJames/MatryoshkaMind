@@ -176,12 +176,4 @@ public class LibraryHelpersTests
         Assert.False(GlossaryService.IsGlossaryCandidate("a whole sentence that goes on and on about things"));
         Assert.Equal("eventual consistency", GlossaryService.KeyOf("  Eventual   Consistency, "));
     }
-
-    [Fact]
-    public void Mode_chords_parse_into_flags()
-    {
-        Assert.Equal(ExpandMode.Illustrate | ExpandMode.Example, Engine.ParseModes(["Illustrate", "Example"]));
-        Assert.Equal(ExpandMode.Explain, Engine.ParseModes([]));
-        Assert.Equal("Picture + Example", ExpandModes.Label(ExpandMode.Illustrate | ExpandMode.Example));
-    }
 }

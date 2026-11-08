@@ -82,7 +82,7 @@ public sealed class ExportService(NotesService notes)
             sb.AppendLine();
             foreach (var tab in tabs)
             {
-                if (tabs.Count > 1 || tab.Modes != ExpandMode.Explain || tab.AskText is not null)
+                if (tabs.Count > 1 || !tab.IsPlainExplain)
                     sb.AppendLine($"_{tab.TabLabel}_").AppendLine();
                 sb.AppendLine(MarkdownBlocks.CleanForDisplay(tab.Markdown));
                 sb.AppendLine();

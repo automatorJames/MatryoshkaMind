@@ -16,9 +16,9 @@
 
     <div class="mm-keys">
         <div class="mm-key"><span class="cap">drag</span><span>Unpack in simpler terms</span></div>
-        @foreach (var (mode, key) in Settings.Current.Hotkeys.OrderBy(k => k.Key))
+        @foreach (var mode in Settings.Current.Modes.Where(m => m.Enabled && m.Hotkey.Length > 0))
         {
-            <div class="mm-key"><span class="cap">@Composer.Pretty(key) + drag</span><span>@ExpandModes.Describe(mode)</span></div>
+            <div class="mm-key"><span class="cap">@Composer.Pretty(mode.Hotkey) + drag</span><span>@mode.Description</span></div>
         }
         <div class="mm-key"><span class="cap">Esc</span><span>Oops — cancel the last unpack</span></div>
     </div>

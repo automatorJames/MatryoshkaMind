@@ -208,15 +208,16 @@
         }
     }
 
+    /// <summary>Mode id → key chord, for enabled modes with a binding.</summary>
     private Dictionary<string, string> HotkeyMap() =>
-        Settings.Current.Hotkeys.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value);
+        Settings.Current.Modes.Where(m => m.Enabled && m.Hotkey.Length > 0).ToDictionary(m => m.Id, m => m.Hotkey);
 
-    private static Dictionary<string, object> ModeInfo() =>
-        ExpandModes.Hotkeyable.ToDictionary(m => m.ToString(), m => (object)new
+    private Dictionary<string, object> ModeInfo() =>
+        Settings.Current.Modes.Where(m => m.Enabled).ToDictionary(m => m.Id, m => (object)new
         {
-            label = ExpandModes.Label(m),
-            glyph = ExpandModes.Glyph(m),
-            desc = ExpandModes.Describe(m),
+            label = m.Name,
+            glyph = m.Glyph,
+            desc = m.Description,
         });
 
     private async Task PushGlossary()

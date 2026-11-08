@@ -19,6 +19,5 @@ public sealed class MmDb(DbContextOptions<MmDb> options) : DbContext(options)
         b.Entity<Anchor>().HasIndex(x => x.TurnId);
         b.Entity<GlossaryTerm>().HasIndex(x => x.Key).IsUnique();
         b.Entity<AgentFile>().HasKey(x => x.Path);
-        b.Entity<Passage>().Property(x => x.Modes).HasConversion<int>();
     }
 }

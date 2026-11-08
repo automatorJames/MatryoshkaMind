@@ -1,10 +1,11 @@
+using MatryoshkaMind.Core;
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatryoshkaMind.Data;
 
 /// <summary>Loads sessions into cached <see cref="SessionGraph"/>s and persists entity changes.</summary>
-public sealed class SessionStore(IDbContextFactory<MmDb> dbFactory)
+public sealed class SessionStore(IDbContextFactory<MmDb> dbFactory, AppPaths paths, ILogger<SessionStore> log)
 {
     private readonly ConcurrentDictionary<Guid, SessionGraph> _cache = new();
     private readonly SemaphoreSlim _write = new(1, 1);
@@ -17,7 +18,8 @@ public sealed class SessionStore(IDbContextFactory<MmDb> dbFactory)
     public async Task InitializeAsync()
     {
         await using var db = await dbFactory.CreateDbContextAsync();
-        await db.Database.EnsureCreatedAsync();
+        var created = await db.Database.EnsureCreatedAsync();
+        await SchemaUpgrade.RunAsync(db.Database.GetDbConnection(), paths.AppDb, created, log);
         // Anything that was mid-stream when the app stopped can't be resumed.
         await db.Passages
             .Where(p => p.Status == PassageStatus.Streaming || p.Status == PassageStatus.Queued)

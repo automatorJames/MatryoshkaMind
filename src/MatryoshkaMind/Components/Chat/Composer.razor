@@ -41,9 +41,9 @@
     </div>
     <div class="mm-composer-hint">
         <span><b>drag-highlight</b> any phrase to unpack it</span>
-        @foreach (var (mode, key) in Settings.Current.Hotkeys.OrderBy(k => k.Key))
+        @foreach (var mode in Settings.Current.Modes.Where(m => m.Enabled && m.Hotkey.Length > 0))
         {
-            <span><kbd>@Pretty(key)</kbd> @ExpandModes.Label(mode).ToLowerInvariant()</span>
+            <span><kbd>@Pretty(mode.Hotkey)</kbd> @mode.Name.ToLowerInvariant()</span>
         }
         @if (Settings.Current.LibraryEnabled && Settings.Current.LibraryDirectories.Count > 0)
         {

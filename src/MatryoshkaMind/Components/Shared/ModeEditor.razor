@@ -1,0 +1,202 @@
+@* Settings → Highlight modes: the guidance modes, built-in and custom, with their keys. *@
+@inject SettingsService Settings
+@inject IJSRuntime JS
+
+<div class="mm-modes">
+    <div class="mm-mode fixed">
+        <div class="mm-mode-row">
+            <span class="g">@GuidanceModes.ExplainGlyph</span>
+            <span class="n">@GuidanceModes.ExplainLabel <small>@GuidanceModes.ExplainDescription — the base instructions, no extra guidance</small></span>
+            <span class="keys"><kbd>no key</kbd></span>
+        </div>
+    </div>
+
+    @for (var i = 0; i < Modes.Count; i++)
+    {
+        var m = Modes[i];
+        var index = i;
+        var dup = m.Hotkey.Length > 0
+            ? Modes.Where(o => o.Id != m.Id && o.Enabled && o.Hotkey == m.Hotkey).Select(o => o.Name).FirstOrDefault()
+            : null;
+        var open = expanded == m.Id;
+        <div class="mm-mode @(m.Enabled ? "" : "disabled") @(open ? "open" : "") @(capturing == m.Id ? "capturing" : "")" @key="m.Id">
+            <div class="mm-mode-row">
+                <span class="g">@m.Glyph</span>
+                <button class="n mm-mode-name" @onclick="() => Toggle(m.Id)" title="Edit">
+                    @m.Name
+                    @if (!m.IsBuiltIn) { <span class="mm-badge">custom</span> }
+                    <small>@(string.IsNullOrWhiteSpace(m.Description) ? "(no description)" : m.Description)</small>
+                </button>
+                <span class="keys">
+                    @if (capturing == m.Id)
+                    {
+                        <span class="mm-capture">press keys… (Esc cancels)</span>
+                    }
+                    else if (m.Hotkey.Length == 0)
+                    {
+                        <kbd class="none">unbound</kbd>
+                    }
+                    else
+                    {
+                        @foreach (var k in Composer.Pretty(m.Hotkey).Split(" + ")) { <kbd>@k</kbd> }
+                    }
+                    @if (dup is not null) { <span class="mm-warn">same as @dup</span> }
+                </span>
+                <span class="mm-mode-actions">
+                    <button class="mm-btn small ghost" @onclick="() => Capture(m.Id)" disabled="@(capturing is not null)">Key</button>
+                    @if (m.Hotkey.Length > 0)
+                    {
+                        <button class="mm-icon-btn" title="Unbind key" @onclick="() => Edit(m.Id, x => x.Hotkey = string.Empty)">⌫</button>
+                    }
+                    <button class="mm-icon-btn" title="Move up" disabled="@(index == 0)" @onclick="() => Move(index, -1)">↑</button>
+                    <button class="mm-icon-btn" title="Move down" disabled="@(index == Modes.Count - 1)" @onclick="() => Move(index, 1)">↓</button>
+                    <label class="mm-switch" title="@(m.Enabled ? "Enabled" : "Disabled")">
+                        <input type="checkbox" checked="@m.Enabled" @onchange="e => Edit(m.Id, x => x.Enabled = (bool)e.Value!)" />
+                        <span></span>
+                    </label>
+                    <button class="mm-icon-btn" title="@(open ? "Close" : "Edit")" @onclick="() => Toggle(m.Id)">@(open ? "▴" : "▾")</button>
+                </span>
+            </div>
+
+            @if (open)
+            {
+                <div class="mm-mode-edit">
+                    <div class="mm-mode-fields">
+                        <label class="glyph">
+                            <span>Glyph</span>
+                            <input value="@m.Glyph" maxlength="3" @onchange="e => Edit(m.Id, x => x.Glyph = Glyph(e.Value))" />
+                        </label>
+                        <label>
+                            <span>Name <small>tab label, and the guidance's heading</small></span>
+                            <input value="@m.Name" maxlength="40" @onchange="e => Edit(m.Id, x => x.Name = Name(e.Value, x.Name))" />
+                        </label>
+                        <label class="wide">
+                            <span>Description <small>shown in menus and the cursor tooltip</small></span>
+                            <input value="@m.Description" maxlength="120" @onchange="e => Edit(m.Id, x => x.Description = Text(e.Value))" />
+                        </label>
+                    </div>
+                    @if (m.IsAsk)
+                    {
+                        <p class="mm-hint">“Ask” has no fixed guidance: releasing with its key opens a box for your own question about the phrase, which becomes the guidance. Hold other mode keys too to combine them (e.g. Ask + Picture).</p>
+                    }
+                    else
+                    {
+                        <label class="mm-mode-guidance">
+                            <span>Guidance <small>what the unpacker is told when this mode is active (combined with any other held modes, in this list's order)</small></span>
+                            <textarea rows="4" maxlength="@GuidanceModes.MaxGuidanceLength" @onchange="e => Edit(m.Id, x => x.Guidance = Text(e.Value))">@m.Guidance</textarea>
+                            <small class="count">@m.Guidance.Length / @GuidanceModes.MaxGuidanceLength</small>
+                        </label>
+                        <label class="mm-check">
+                            <input type="checkbox" checked="@m.AddToGlossary" @onchange="e => Edit(m.Id, x => x.AddToGlossary = (bool)e.Value!)" />
+                            <span>Add short phrases unpacked this way to my glossary <small>(off for modes that don't produce a definition, e.g. Restate)</small></span>
+                        </label>
+                    }
+                    <div class="mm-row">
+                        @if (m.IsBuiltIn)
+                        {
+                            var d = GuidanceModes.Default(m.Id)!;
+                            var modified = d.Name != m.Name || d.Glyph != m.Glyph || d.Description != m.Description || d.Guidance != m.Guidance || d.AddToGlossary != m.AddToGlossary;
+                            <button class="mm-link-btn" disabled="@(!modified)" @onclick="() => Reset(m.Id)">Reset to default text</button>
+                        }
+                        else
+                        {
+                            <button class="mm-btn small ghost @(confirmDelete == m.Id ? "danger" : "")" @onclick="() => Delete(m.Id)">
+                                @(confirmDelete == m.Id ? "Click again to delete" : "Delete mode")
+                            </button>
+                            <span class="mm-hint">Tabs already made with it keep their label.</span>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+<div class="mm-row">
+    <button class="mm-btn small" @onclick="Add">＋ New mode</button>
+    <button class="mm-btn small ghost" @onclick="ResetBuiltIns" title="Restores the built-in modes' text, keys and order; your own modes are kept">Reset built-in modes</button>
+</div>
+
+@code {
+    private List<GuidanceMode> Modes => Settings.Current.Modes;
+    private string? expanded, capturing, confirmDelete;
+
+    private void Toggle(string id) => expanded = expanded == id ? null : id;
+
+    private void Edit(string id, Action<GuidanceMode> edit) =>
+        Settings.Update(s => { if (s.Modes.FirstOrDefault(m => m.Id == id) is { } m) edit(m); });
+
+    private static string Text(object? v) => (v?.ToString() ?? string.Empty).Trim();
+    private static string Glyph(object? v) => v?.ToString()?.Trim() is { Length: > 0 } g ? g : "✦";
+    private static string Name(object? v, string current) => v?.ToString()?.Trim() is { Length: > 0 } n ? n : current;
+
+    private async Task Capture(string id)
+    {
+        capturing = id;
+        StateHasChanged();
+        var binding = await JS.InvokeAsync<string?>("mm.captureHotkey");
+        capturing = null;
+        if (!string.IsNullOrEmpty(binding)) Edit(id, m => m.Hotkey = binding);
+    }
+
+    private void Move(int index, int delta) => Settings.Update(s =>
+    {
+        var j = index + delta;
+        if (j < 0 || j >= s.Modes.Count) return;
+        (s.Modes[index], s.Modes[j]) = (s.Modes[j], s.Modes[index]);
+    });
+
+    private void Add()
+    {
+        var mode = new GuidanceMode
+        {
+            Id = GuidanceModes.NewId(),
+            Name = "New mode",
+            Glyph = "✦",
+            Description = "",
+            Guidance = "",
+        };
+        Settings.Update(s =>
+        {
+            // New modes go just above "Ask", which reads best at the end of menus.
+            var ask = s.Modes.FindIndex(m => m.IsAsk);
+            s.Modes.Insert(ask >= 0 ? ask : s.Modes.Count, mode);
+        });
+        expanded = mode.Id;
+    }
+
+    private void Reset(string id)
+    {
+        if (GuidanceModes.Default(id) is not { } d) return;
+        Edit(id, m =>
+        {
+            m.Name = d.Name;
+            m.Glyph = d.Glyph;
+            m.Description = d.Description;
+            m.Guidance = d.Guidance;
+            m.AddToGlossary = d.AddToGlossary;
+        });
+    }
+
+    private void ResetBuiltIns() => Settings.Update(s =>
+    {
+        var custom = s.Modes.Where(m => !m.IsBuiltIn).ToList();
+        var defaults = GuidanceModes.CloneDefaults();
+        var ask = defaults.FindIndex(m => m.IsAsk);
+        defaults.InsertRange(ask, custom);
+        s.Modes = defaults;
+    });
+
+    private void Delete(string id)
+    {
+        if (confirmDelete != id)
+        {
+            confirmDelete = id;
+            _ = Task.Delay(3000).ContinueWith(_ => InvokeAsync(() => { confirmDelete = null; StateHasChanged(); }));
+            return;
+        }
+        confirmDelete = null;
+        expanded = null;
+        Settings.Update(s => s.Modes.RemoveAll(m => m.Id == id));
+    }
+}

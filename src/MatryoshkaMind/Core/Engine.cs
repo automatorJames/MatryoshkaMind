@@ -20,6 +20,7 @@ public sealed class HighlightRequest
     public int StartOffset { get; set; }
     public int EndBlock { get; set; }
     public int EndOffset { get; set; }
+    /// <summary>Ids of the guidance modes whose keys were held (the "ask" id is carried by AskText instead).</summary>
     public string[] Modes { get; set; } = [];
     /// <summary>Set when the "Ask anything" binding was held: the user's own question about the phrase.</summary>
     public string? AskText { get; set; }
@@ -181,7 +182,8 @@ public sealed partial class Engine(
         if (!g.Passages.TryGetValue(h.PassageId, out var parent)) return null;
         var text = h.Text.Trim();
         if (text.Length == 0) return null;
-        var modes = ParseModes(h.Modes);
+        var modes = GuidanceModes.Resolve(settings.Current.Modes, h.Modes);
+        var key = GuidanceModes.Key(modes.Select(m => m.Id));
         var ask = string.IsNullOrWhiteSpace(h.AskText) ? null : h.AskText.Trim();
 
         Anchor? anchor;
@@ -197,7 +199,7 @@ public sealed partial class Engine(
             // Same span again: reopen it; a different mode adds a tab rather than a sibling card.
             anchor.Collapsed = false;
             var existing = ask is null
-                ? g.TabsOf(anchor.Id).FirstOrDefault(t => t.Modes == modes && string.IsNullOrEmpty(t.AskText))
+                ? g.TabsOf(anchor.Id).FirstOrDefault(t => t.ModeIds == key && string.IsNullOrEmpty(t.AskText))
                 : null; // a typed question is always a fresh tab
             if (existing is not null)
             {
@@ -225,19 +227,21 @@ public sealed partial class Engine(
         return new HighlightResult(anchor.Id, first.Id, true, true);
     }
 
-    public Task<Passage> AddTabAsync(SessionGraph g, Anchor anchor, ExpandMode modes) => AddTabCoreAsync(g, anchor, modes, null);
+    public Task<Passage> AddTabAsync(SessionGraph g, Anchor anchor, IReadOnlyList<GuidanceMode> modes) => AddTabCoreAsync(g, anchor, modes, null);
 
     public Task<Passage> AskAboutAsync(SessionGraph g, Anchor anchor, string question) =>
-        AddTabCoreAsync(g, anchor, ExpandMode.Explain, question.Trim());
+        AddTabCoreAsync(g, anchor, [], question.Trim());
 
-    private async Task<Passage> AddTabCoreAsync(SessionGraph g, Anchor anchor, ExpandMode modes, string? ask)
+    private async Task<Passage> AddTabCoreAsync(SessionGraph g, Anchor anchor, IReadOnlyList<GuidanceMode> modes, string? ask)
     {
         var p = new Passage
         {
             TurnId = anchor.TurnId,
             AnchorId = anchor.Id,
             Kind = PassageKind.Expansion,
-            Modes = modes,
+            ModeIds = GuidanceModes.Key(modes.Select(m => m.Id)),
+            ModeLabel = modes.Count > 0 ? GuidanceModes.Label(modes) : null,
+            ModeGlyph = modes.Count > 0 ? GuidanceModes.Glyph(modes) : null,
             AskText = ask,
             Model = settings.Current.ExpansionModel,
         };
@@ -301,12 +305,13 @@ public sealed partial class Engine(
         using var _ = slot;
 
         var s = settings.Current;
+        var modes = GuidanceModes.Resolve(s.Modes, GuidanceModes.SplitKey(p.ModeIds));
         var req = new ClaudeRequest
         {
             Purpose = "expand",
             Model = s.ExpansionModel,
             Effort = s.ExpansionEffort,
-            SystemPrompt = Prompts.ExpansionSystem(p.Modes, p.AskText, profile.Read(), glossary.KnownForPrompt(), s.Theme),
+            SystemPrompt = Prompts.ExpansionSystem(modes, p.AskText, profile.Read(), glossary.KnownForPrompt(), s.Theme),
             Prompt = Prompts.ExpansionUserMessage(g, anchor),
         };
         var r = await StreamIntoAsync(g, p, req, ct);
@@ -317,7 +322,7 @@ public sealed partial class Engine(
         {
             p.Gist = gist.Groups["g"].Value.Trim();
             await store.SaveAsync(p);
-            if (string.IsNullOrEmpty(p.AskText) && !p.Modes.HasFlag(ExpandMode.Restate))
+            if (string.IsNullOrEmpty(p.AskText) && modes.All(m => m.AddToGlossary))
                 await glossary.RecordAsync(anchor.Text, p.Gist, g.Session.Id, anchor.Id);
         }
     }
@@ -592,15 +597,6 @@ public sealed partial class Engine(
             "WebFetch" or "web_fetch" => $"Reading{detail}",
             _ => $"Using {name}{detail}",
         };
-    }
-
-    /// <summary>Mode names from the browser → flags. "Ask" is carried by AskText, not stored as a mode.</summary>
-    public static ExpandMode ParseModes(IEnumerable<string> names)
-    {
-        var m = ExpandMode.Explain;
-        foreach (var n in names)
-            if (Enum.TryParse<ExpandMode>(n, true, out var f)) m |= f;
-        return m & ~ExpandMode.Ask;
     }
 
     [GeneratedRegex(@"\[[\s\S]*\]")]

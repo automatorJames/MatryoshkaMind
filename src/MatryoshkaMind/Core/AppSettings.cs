@@ -3,66 +3,6 @@ using System.Text.Json.Serialization;
 
 namespace MatryoshkaMind.Core;
 
-/// <summary>How an expansion should unpack a highlighted phrase. Flags combine (e.g. Picture + Example).</summary>
-[Flags]
-public enum ExpandMode
-{
-    Explain = 0,
-    Illustrate = 1,
-    Brief = 2,
-    Example = 4,
-    Restate = 8,
-    Etymology = 16,
-    /// <summary>Hotkey-only: prompts for a custom question. Stored on the passage as AskText, never as a mode.</summary>
-    Ask = 32,
-}
-
-public static class ExpandModes
-{
-    public static readonly ExpandMode[] Hotkeyable =
-        [ExpandMode.Illustrate, ExpandMode.Brief, ExpandMode.Example, ExpandMode.Restate, ExpandMode.Etymology, ExpandMode.Ask];
-
-    /// <summary>Modes that can be requested directly (e.g. from a card's ＋ menu) — everything except Ask.</summary>
-    public static readonly ExpandMode[] Direct =
-        [ExpandMode.Explain, ExpandMode.Illustrate, ExpandMode.Brief, ExpandMode.Example, ExpandMode.Restate, ExpandMode.Etymology];
-
-    public static string Label(ExpandMode m) => m switch
-    {
-        ExpandMode.Explain => "Explain",
-        ExpandMode.Illustrate => "Picture",
-        ExpandMode.Brief => "Brief",
-        ExpandMode.Example => "Example",
-        ExpandMode.Restate => "Restate",
-        ExpandMode.Etymology => "Origin",
-        ExpandMode.Ask => "Ask",
-        _ => string.Join(" + ", Hotkeyable.Where(f => m.HasFlag(f)).Select(Label)),
-    };
-
-    public static string Describe(ExpandMode m) => m switch
-    {
-        ExpandMode.Explain => "Unpack into simpler, more fundamental terms",
-        ExpandMode.Illustrate => "Draw it — produce an illustration",
-        ExpandMode.Brief => "Just the gist — a quick definition",
-        ExpandMode.Example => "A concrete toy example",
-        ExpandMode.Restate => "Say it again in fewer / different words",
-        ExpandMode.Etymology => "Why is it called this? — word / name origin",
-        ExpandMode.Ask => "Ask anything — type your own question about it",
-        _ => Label(m),
-    };
-
-    public static string Glyph(ExpandMode m) => m switch
-    {
-        ExpandMode.Explain => "◉",
-        ExpandMode.Illustrate => "✎",
-        ExpandMode.Brief => "✂",
-        ExpandMode.Example => "◆",
-        ExpandMode.Restate => "↻",
-        ExpandMode.Etymology => "❦",
-        ExpandMode.Ask => "?",
-        _ => "✦",
-    };
-}
-
 public sealed class AppSettings
 {
     // ---- models -------------------------------------------------------------
@@ -75,21 +15,15 @@ public sealed class AppSettings
     public bool RootCanUseWeb { get; set; } = true;
     public string ClaudeExecutable { get; set; } = "claude";
 
-    // ---- highlight hotkeys --------------------------------------------------
-    /// <summary>Mode → key chord, e.g. "Shift", "Control+Shift", "KeyQ". Any held key works, not just modifiers.</summary>
-    public Dictionary<ExpandMode, string> Hotkeys { get; set; } = DefaultHotkeys();
+    // ---- highlight modes ------------------------------------------------------
+    /// <summary>Guidance modes in display/combination order: built-ins (editable) plus the user's own.</summary>
+    public List<GuidanceMode> Modes { get; set; } = GuidanceModes.CloneDefaults();
+
+    /// <summary>Legacy (pre-configurable-modes) key bindings, read once to migrate and then dropped.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Hotkeys { get; set; }
 
     public int CancelWindowSeconds { get; set; } = 6;
-
-    public static Dictionary<ExpandMode, string> DefaultHotkeys() => new()
-    {
-        [ExpandMode.Illustrate] = "Shift",
-        [ExpandMode.Brief] = "Control",
-        [ExpandMode.Example] = "Alt",
-        [ExpandMode.Restate] = "Control+Shift",
-        [ExpandMode.Etymology] = "KeyE",
-        [ExpandMode.Ask] = "KeyQ",
-    };
 
     // ---- library ------------------------------------------------------------
     public List<string> LibraryDirectories { get; set; } = [];
@@ -170,11 +104,7 @@ public sealed class SettingsService
             s = new();
         }
 
-        // Settings files from older versions: add bindings for modes that didn't exist yet
-        // (an empty string means the user deliberately unbound it, so leave those alone).
-        var changed = false;
-        foreach (var (mode, binding) in AppSettings.DefaultHotkeys())
-            if (!s.Hotkeys.ContainsKey(mode)) { s.Hotkeys[mode] = binding; changed = true; }
+        var changed = MigrateModes(s);
         s.Theme ??= ThemePresets.Default.Clone();
         if (changed) File.WriteAllText(_paths.SettingsFile, JsonSerializer.Serialize(s, Json));
 
@@ -188,5 +118,39 @@ public sealed class SettingsService
             File.WriteAllText(_paths.SettingsFile, JsonSerializer.Serialize(s, Json));
         }
         return s;
+    }
+
+    /// <summary>
+    /// Brings older settings files up to date: carries the old enum-keyed hotkeys over to the modes list,
+    /// and adds any built-in mode the file doesn't know yet. Returns whether anything changed.
+    /// </summary>
+    internal static bool MigrateModes(AppSettings s)
+    {
+        var changed = false;
+        if (s.Modes is null || s.Modes.Count == 0)
+        {
+            s.Modes = GuidanceModes.CloneDefaults();
+            changed = true;
+        }
+        if (s.Hotkeys is { } legacy)
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Illustrate"] = "illustrate", ["Brief"] = "brief", ["Example"] = "example",
+                ["Restate"] = "restate", ["Etymology"] = "etymology", ["Ask"] = GuidanceModes.AskId,
+            };
+            foreach (var (oldKey, binding) in legacy)
+                if (map.TryGetValue(oldKey, out var id) && s.Modes.FirstOrDefault(m => m.Id == id) is { } mode)
+                    mode.Hotkey = binding ?? "";
+            s.Hotkeys = null;
+            changed = true;
+        }
+        foreach (var d in GuidanceModes.Defaults)
+            if (s.Modes.All(m => m.Id != d.Id))
+            {
+                s.Modes.Add(d.Clone());
+                changed = true;
+            }
+        return changed;
     }
 }

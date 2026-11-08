@@ -58,23 +58,3 @@ public class ThemeTests
         Assert.Equal("#000000", a.Gold);
     }
 }
-
-public class ModeTests
-{
-    [Fact]
-    public void Ask_is_never_stored_as_a_mode()
-    {
-        Assert.Equal(ExpandMode.Illustrate, Engine.ParseModes(["Ask", "Illustrate"]));
-        Assert.Equal(ExpandMode.Explain, Engine.ParseModes(["Ask"]));
-    }
-
-    [Fact]
-    public void Etymology_is_a_direct_and_hotkeyable_mode()
-    {
-        Assert.Contains(ExpandMode.Etymology, ExpandModes.Direct);
-        Assert.Contains(ExpandMode.Etymology, ExpandModes.Hotkeyable);
-        Assert.DoesNotContain(ExpandMode.Ask, ExpandModes.Direct);
-        Assert.Equal("Origin", ExpandModes.Label(ExpandMode.Etymology));
-        Assert.True(AppSettings.DefaultHotkeys().ContainsKey(ExpandMode.Ask));
-    }
-}
