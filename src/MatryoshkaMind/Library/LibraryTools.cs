@@ -30,11 +30,11 @@ public sealed class LibraryTools(LibraryIndex index, SettingsService settings, N
     }
 
     [McpServerTool(Name = "read_document", ReadOnly = true)]
-    [Description("Read the text of one library document by doc_id (from search_library or list_documents). Long documents are paged: pass start_char to continue.")]
+    [Description("Read the text of one library document by doc_id (from search_library or list_documents). Returns up to 40,000 characters by default — most documents in one call; longer ones are paged: pass start_char to continue.")]
     public string ReadDocument(
         [Description("The doc_id.")] long doc_id,
         [Description("Character offset to start from.")] int start_char = 0,
-        [Description("Max characters to return (500-30000).")] int max_chars = 12000)
+        [Description("Max characters to return (500-60000).")] int max_chars = 40000)
     {
         var doc = index.Get(doc_id);
         if (doc is null) return $"No document with doc_id {doc_id}.";
@@ -43,7 +43,7 @@ public sealed class LibraryTools(LibraryIndex index, SettingsService settings, N
         catch (Exception ex) { return $"Couldn't read {doc.Name}: {ex.Message}"; }
         if (text is null) return $"{doc.Name} has no extractable text.";
 
-        max_chars = Math.Clamp(max_chars, 500, 30000);
+        max_chars = Math.Clamp(max_chars, 500, 60000);
         start_char = Math.Clamp(start_char, 0, Math.Max(0, text.Length));
         var slice = text.Substring(start_char, Math.Min(max_chars, text.Length - start_char));
         var end = start_char + slice.Length;

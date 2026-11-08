@@ -116,7 +116,9 @@ public sealed class SessionStore(IDbContextFactory<MmDb> dbFactory, AppPaths pat
 
     public async Task DeleteTurnsAsync(SessionGraph g, IEnumerable<Turn> turns)
     {
-        var ids = turns.Select(t => t.Id).ToList();
+        var list = turns.ToList();
+        var ids = list.Select(t => t.Id).ToList();
+        foreach (var t in list) MatryoshkaMind.Claude.ClaudeTranscripts.Delete(t.ClaudeSessionId);
         lock (g.Sync)
         {
             g.Turns.RemoveAll(t => ids.Contains(t.Id));
@@ -142,6 +144,8 @@ public sealed class SessionStore(IDbContextFactory<MmDb> dbFactory, AppPaths pat
         {
             await using var db = await dbFactory.CreateDbContextAsync();
             var turnIds = await db.Turns.Where(t => t.SessionId == id).Select(t => t.Id).ToListAsync();
+            foreach (var snapshot in await db.Turns.Where(t => t.SessionId == id && t.ClaudeSessionId != null).Select(t => t.ClaudeSessionId).ToListAsync())
+                MatryoshkaMind.Claude.ClaudeTranscripts.Delete(snapshot);
             await db.Anchors.Where(x => turnIds.Contains(x.TurnId)).ExecuteDeleteAsync();
             await db.Passages.Where(x => turnIds.Contains(x.TurnId)).ExecuteDeleteAsync();
             await db.Turns.Where(x => x.SessionId == id).ExecuteDeleteAsync();

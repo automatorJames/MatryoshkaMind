@@ -44,6 +44,12 @@ public sealed class Turn
     public Guid? RefoldPassageId { get; set; }
     public bool ShowRefold { get; set; }
     public string? QuizJson { get; set; }
+    /// <summary>
+    /// The Claude Code conversation as it stood after this turn's answer (a saved snapshot). The next question
+    /// resumes a fork of it, so everything read or worked out stays in context; regenerating or editing a later
+    /// turn forks from here again.
+    /// </summary>
+    public string? ClaudeSessionId { get; set; }
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 }
 

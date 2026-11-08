@@ -27,7 +27,7 @@ public static partial class Prompts
 
     // ------------------------------------------------------------------ root
 
-    public static string RootSystem(string? profile, IReadOnlyCollection<string> knownTerms, bool library, bool web, string notesFolder, ThemePalette theme)
+    public static string RootSystem(string? profile, bool library, bool web, string notesFolder, ThemePalette theme)
     {
         var sb = new StringBuilder();
         sb.AppendLine("""
@@ -43,10 +43,12 @@ public static partial class Prompts
         sb.AppendLine(StyleRules);
         sb.AppendLine(IllustrationRules(theme));
         sb.AppendLine("""
-            You are the orchestrator of this conversation. Each earlier turn comes with a digest of what the user
-            explored beneath your answer (the phrases they unpacked, how, and the gist they received) and what they
+            You are the orchestrator of this conversation. Between questions, the user explores beneath your answers;
+            each new message tells you what they unpacked (the phrases, how, and the gist they received) and what they
             marked as understood. Treat that as evidence of where their understanding was thin or now solid: build
             on what they've learned, don't re-explain what they've marked understood, and pitch new answers accordingly.
+            Documents and research from earlier in the conversation are still available to you above — reuse them
+            rather than fetching them again, unless you need a part you haven't seen.
             """);
 
         if (library)
@@ -65,13 +67,20 @@ public static partial class Prompts
         if (web) sb.AppendLine("You may use WebSearch / WebFetch for current or niche facts; cite sources as links.");
         sb.AppendLine("Don't narrate your tool use (\"Let me search…\"); do the research, then write the answer.");
 
-        AppendUserContext(sb, profile, knownTerms);
+        // Known terms change as the glossary grows, so they travel in each message instead: a stable system
+        // prompt keeps the whole conversation's prompt cache valid.
+        AppendUserContext(sb, profile, []);
         return sb.ToString();
     }
 
-    public static string RootUserMessage(SessionGraph g, Turn current, string? docRefs)
+    /// <summary>
+    /// A self-contained root message: the first question of a session, or the fallback when there's no saved
+    /// conversation to continue (the earlier turns are replayed as text).
+    /// </summary>
+    public static string RootUserMessage(SessionGraph g, Turn current, string? docRefs, IReadOnlyCollection<string> knownTerms)
     {
         var sb = new StringBuilder();
+        AppendKnownTerms(sb, knownTerms);
         var earlier = g.Turns.Where(t => t.Ordinal < current.Ordinal).OrderBy(t => t.Ordinal).ToList();
         if (earlier.Count > 0)
         {
@@ -89,16 +98,54 @@ public static partial class Prompts
             sb.AppendLine("</conversation_so_far>");
             sb.AppendLine();
         }
-        if (!string.IsNullOrWhiteSpace(docRefs))
-        {
-            sb.AppendLine("<documents_the_user_pointed_at>");
-            sb.AppendLine(docRefs);
-            sb.AppendLine("(Read these with read_document before answering.)");
-            sb.AppendLine("</documents_the_user_pointed_at>");
-            sb.AppendLine();
-        }
+        AppendDocRefs(sb, docRefs);
         sb.AppendLine(current.Question);
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// A message continuing the saved conversation: what the user has explored beneath your earlier answers since
+    /// (the current picture, which supersedes any earlier one), then the new question.
+    /// </summary>
+    public static string RootFollowUpMessage(SessionGraph g, Turn current, string? docRefs, IReadOnlyCollection<string> knownTerms)
+    {
+        var sb = new StringBuilder();
+        var explored = g.Turns.Where(t => t.Ordinal < current.Ordinal).OrderBy(t => t.Ordinal)
+            .Select(t => (t, digest: ExplorationDigest(g, t))).Where(x => x.digest.Length > 0).ToList();
+        if (explored.Count > 0)
+        {
+            sb.AppendLine("<user_explorations note=\"what the user has unpacked beneath your answers so far; supersedes any earlier digest\">");
+            foreach (var (t, digest) in explored)
+            {
+                sb.AppendLine($"<under_answer_to question=\"{Truncate(t.Question.ReplaceLineEndings(" "), 120)}\">");
+                sb.Append(digest);
+                sb.AppendLine("</under_answer_to>");
+            }
+            sb.AppendLine("</user_explorations>");
+            sb.AppendLine();
+        }
+        AppendKnownTerms(sb, knownTerms);
+        AppendDocRefs(sb, docRefs);
+        sb.AppendLine(current.Question);
+        return sb.ToString();
+    }
+
+    private static void AppendKnownTerms(StringBuilder sb, IReadOnlyCollection<string> knownTerms)
+    {
+        if (knownTerms.Count == 0) return;
+        sb.AppendLine($"<terms_user_has_already_learned>{string.Join("; ", knownTerms)}</terms_user_has_already_learned>");
+        sb.AppendLine("(You may use those terms freely without re-defining them.)");
+        sb.AppendLine();
+    }
+
+    private static void AppendDocRefs(StringBuilder sb, string? docRefs)
+    {
+        if (string.IsNullOrWhiteSpace(docRefs)) return;
+        sb.AppendLine("<documents_the_user_pointed_at>");
+        sb.AppendLine(docRefs);
+        sb.AppendLine("(Read these with read_document before answering, unless you already have their full text above.)");
+        sb.AppendLine("</documents_the_user_pointed_at>");
+        sb.AppendLine();
     }
 
     /// <summary>A compact outline of everything the user unpacked under a turn (phrases + gists only).</summary>

@@ -111,28 +111,62 @@ public sealed partial class Engine(
         await AskAsync(g, newQuestion, refs);
     }
 
+    /// <summary>
+    /// Root answers are a real, continuing conversation: each turn resumes a fork of the previous turn's saved
+    /// conversation (so documents read and research done stay in context) and is saved as its own snapshot (so
+    /// regenerating or editing a turn forks from the turn before it). With no snapshot to continue — the first
+    /// question, a turn from before snapshots existed, a deleted transcript — the earlier turns are replayed as text.
+    /// </summary>
     private async Task RunRootAsync(SessionGraph g, Turn turn, Passage p, CancellationToken ct)
     {
         await glossary.AllAsync();
         var s = settings.Current;
         string? docRefs = null;
         if (turn.DocRefsJson is { } j && JsonSerializer.Deserialize<List<DocRef>>(j) is { Count: > 0 } refs)
-            docRefs = string.Join("\n", refs.Select(r => $"- {r.Name} (doc_id {r.Id})"));
+            docRefs = string.Join(Environment.NewLine, refs.Select(r => $"- {r.Name} (doc_id {r.Id})"));
 
+        var previous = g.Turns.Where(t => t.Ordinal < turn.Ordinal).OrderByDescending(t => t.Ordinal).FirstOrDefault();
+        var resume = previous?.ClaudeSessionId is { } prevId && ClaudeTranscripts.Exists(prevId) ? prevId : null;
+        var knownTerms = glossary.KnownForPrompt();
         var libraryOn = s.LibraryEnabled && s.LibraryDirectories.Count > 0;
-        var req = new ClaudeRequest
+
+        ClaudeRequest Request(string? resumeFrom) => new()
         {
             Purpose = "root",
             Model = g.Session.RootModel,
             Effort = g.Session.RootEffort,
-            SystemPrompt = Prompts.RootSystem(profile.Read(), glossary.KnownForPrompt(), libraryOn, s.RootCanUseWeb, s.NotesFolderName, s.Theme),
-            Prompt = Prompts.RootUserMessage(g, turn, docRefs),
+            SystemPrompt = Prompts.RootSystem(profile.Read(), libraryOn, s.RootCanUseWeb, s.NotesFolderName, s.Theme),
+            Prompt = resumeFrom is null
+                ? Prompts.RootUserMessage(g, turn, docRefs, knownTerms)
+                : Prompts.RootFollowUpMessage(g, turn, docRefs, knownTerms),
             LibraryTools = libraryOn,
             WebTools = s.RootCanUseWeb,
+            Persist = true,
+            ResumeSessionId = resumeFrom,
         };
 
-        var r = await StreamIntoAsync(g, p, req, ct);
+        var r = await StreamIntoAsync(g, p, Request(resume), ct);
         if (r is null) return;
+
+        // A saved conversation that can't be continued (e.g. a Claude Code update changed the format): replay as text.
+        if (r.IsError && resume is not null && r.Text.Length == 0)
+        {
+            log.LogWarning("Couldn't continue conversation {Session} ({Error}); replaying the earlier turns as text", resume, r.Error);
+            r = await StreamIntoAsync(g, p, Request(null), ct);
+            if (r is null) return;
+        }
+
+        if (p.Status == PassageStatus.Done && r.SessionId is { } sessionId)
+        {
+            var superseded = turn.ClaudeSessionId;
+            turn.ClaudeSessionId = sessionId;
+            await store.SaveAsync(turn);
+            if (superseded is not null && superseded != sessionId) ClaudeTranscripts.Delete(superseded);
+        }
+        else if (r.SessionId is { } failed)
+        {
+            ClaudeTranscripts.Delete(failed); // a stopped or failed run's partial conversation is never continued
+        }
 
         lock (g.Sync)
         {

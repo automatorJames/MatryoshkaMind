@@ -15,6 +15,10 @@ public sealed class ClaudeRequest
     public bool LibraryTools { get; init; }
     public bool WebTools { get; init; }
     public string Purpose { get; init; } = "run";
+    /// <summary>Save the conversation (a Claude Code transcript) so a later run can continue it.</summary>
+    public bool Persist { get; init; }
+    /// <summary>Continue this saved conversation. Always forked: the original stays an untouched snapshot.</summary>
+    public string? ResumeSessionId { get; init; }
 }
 
 public abstract record ClaudeEvent;
@@ -33,6 +37,8 @@ public sealed class ClaudeRunResult
     public long ContextWindow { get; set; }
     public double CostUsd { get; set; }
     public string? Warning { get; set; }
+    /// <summary>The Claude Code session id of this run (a new id when forked from a resumed conversation).</summary>
+    public string? SessionId { get; set; }
 }
 
 /// <summary>
@@ -172,7 +178,21 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
         // Isolation: no user/project settings, hooks, CLAUDE.md-driven config, MCP servers or slash commands.
         yield return "--setting-sources"; yield return "";
         yield return "--strict-mcp-config";
-        yield return "--no-session-persistence";
+        if (req.Persist)
+        {
+            // Render the system prompt fresh on every request (default is to freeze the first one per conversation),
+            // so profile/settings changes apply to continued conversations. Unchanged text still hits the cache.
+            yield return "--system-prompt-snapshot"; yield return "off";
+        }
+        else
+        {
+            yield return "--no-session-persistence";
+        }
+        if (!string.IsNullOrEmpty(req.ResumeSessionId))
+        {
+            yield return "--resume"; yield return req.ResumeSessionId;
+            yield return "--fork-session";
+        }
         yield return "--disable-slash-commands";
         yield return "--permission-prompts"; yield return "none";
 
@@ -198,6 +218,10 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
     internal sealed class StreamParser(ClaudeRunResult result, Action<ClaudeEvent>? onEvent, UsageService? usage)
     {
         private readonly StringBuilder _text = new();
+        // This run's own API requests (message id -> usage). A resumed conversation's final summary counts the
+        // whole conversation, earlier turns included, so per-run cost is summed from the stream instead.
+        private readonly Dictionary<string, (long input, long cacheWrite, long cacheRead, long output)> _requests = [];
+        private string? _currentRequest;
         private readonly Dictionary<int, (string name, StringBuilder input)> _tools = [];
         private long _lastContext;
         private bool _sawResult;
@@ -210,6 +234,7 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
             {
                 case "system" when Str(root, "subtype") == "init":
                     result.Model = Str(root, "model");
+                    result.SessionId = Str(root, "session_id") ?? result.SessionId;
                     break;
 
                 case "stream_event":
@@ -240,6 +265,24 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
                     // A new API request inside the agent loop: separate its prose from earlier prose.
                     if (_text.Length > 0 && !_text.ToString().EndsWith("\n\n"))
                         Emit("\n\n");
+                    if (ev.TryGetProperty("message", out var started))
+                    {
+                        _currentRequest = Str(started, "id") ?? Guid.NewGuid().ToString();
+                        var su = started.TryGetProperty("usage", out var x) ? x : default;
+                        _requests[_currentRequest] = (Long(su, "input_tokens"), Long(su, "cache_creation_input_tokens"),
+                            Long(su, "cache_read_input_tokens"), Long(su, "output_tokens"));
+                    }
+                    break;
+                case "message_delta":
+                    // output_tokens here is the request's running total; input-side counts may be restated too.
+                    if (_currentRequest is not null && ev.TryGetProperty("usage", out var du) && _requests.TryGetValue(_currentRequest, out var cur))
+                    {
+                        _requests[_currentRequest] = (
+                            Math.Max(cur.input, Long(du, "input_tokens")),
+                            Math.Max(cur.cacheWrite, Long(du, "cache_creation_input_tokens")),
+                            Math.Max(cur.cacheRead, Long(du, "cache_read_input_tokens")),
+                            Math.Max(cur.output, Long(du, "output_tokens")));
+                    }
                     break;
                 case "content_block_start":
                 {
@@ -286,6 +329,7 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
 
         private void HandleResult(JsonElement root)
         {
+            result.SessionId = Str(root, "session_id") ?? result.SessionId;
             result.IsError = root.TryGetProperty("is_error", out var e) && e.ValueKind == JsonValueKind.True;
             if (result.IsError) result.Error = Str(root, "result") ?? Str(root, "subtype") ?? "Claude reported an error";
             if (root.TryGetProperty("total_cost_usd", out var c) && c.ValueKind == JsonValueKind.Number) result.CostUsd = c.GetDouble();
@@ -307,6 +351,10 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
                 result.WeightedTokens = UsageService.Weighted(
                     Long(u, "input_tokens"), Long(u, "cache_creation_input_tokens"), Long(u, "cache_read_input_tokens"), Long(u, "output_tokens"));
             }
+
+            // Prefer this run's own requests over the summary, which is cumulative for resumed conversations.
+            if (_requests.Count > 0)
+                result.WeightedTokens = _requests.Values.Sum(r => UsageService.Weighted(r.input, r.cacheWrite, r.cacheRead, r.output));
 
             // Context size of the final request (what the next turn will build on).
             if (root.TryGetProperty("usage", out var usageEl) && usageEl.TryGetProperty("iterations", out var its)

@@ -143,6 +143,7 @@ public class SchemaUpgradeTests
                 {
                     cmd.CommandText = """
                         CREATE TABLE Passages (Id TEXT NOT NULL PRIMARY KEY, TurnId TEXT NOT NULL, Modes INTEGER NOT NULL, Markdown TEXT NOT NULL);
+                        CREATE TABLE Turns (Id TEXT NOT NULL PRIMARY KEY, SessionId TEXT NOT NULL, Question TEXT NOT NULL);
                         INSERT INTO Passages VALUES ('a', 't', 0, 'plain'), ('b', 't', 5, 'pic+example'), ('c', 't', 8, 'restate');
                         """;
                     await cmd.ExecuteNonQueryAsync();
@@ -161,6 +162,8 @@ public class SchemaUpgradeTests
 
                 q.CommandText = "SELECT count(*) FROM pragma_table_info('Passages') WHERE name = 'Modes'";
                 Assert.Equal(0L, await q.ExecuteScalarAsync());
+                q.CommandText = "SELECT count(*) FROM pragma_table_info('Turns') WHERE name = 'ClaudeSessionId'";
+                Assert.Equal(1L, await q.ExecuteScalarAsync());
                 q.CommandText = "PRAGMA user_version";
                 Assert.Equal((long)SchemaUpgrade.Current, await q.ExecuteScalarAsync());
 

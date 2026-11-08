@@ -10,8 +10,11 @@ namespace MatryoshkaMind.Data;
 /// </summary>
 public static class SchemaUpgrade
 {
-    /// <summary>1: guidance modes stored as ids (Passages.ModeIds/ModeLabel/ModeGlyph) instead of an int of flags.</summary>
-    public const int Current = 1;
+    /// <summary>
+    /// 1: guidance modes stored as ids (Passages.ModeIds/ModeLabel/ModeGlyph) instead of an int of flags.
+    /// 2: Turns.ClaudeSessionId, the saved conversation snapshot each root turn continues from.
+    /// </summary>
+    public const int Current = 2;
 
     public static async Task RunAsync(DbConnection conn, string dbPath, bool freshlyCreated, ILogger? log = null)
     {
@@ -31,6 +34,7 @@ public static class SchemaUpgrade
 
         await using var tx = await conn.BeginTransactionAsync();
         if (version < 1) await ToV1Async(conn, tx);
+        if (version < 2) await ToV2Async(conn, tx);
         await tx.CommitAsync();
         await ExecAsync(conn, $"PRAGMA user_version = {Current}");
     }
@@ -39,6 +43,7 @@ public static class SchemaUpgrade
     private static async Task ToV1Async(DbConnection conn, DbTransaction tx)
     {
         var columns = await ColumnsAsync(conn, tx, "Passages");
+        if (columns.Count == 0) return;
         if (!columns.Contains("ModeIds")) await ExecAsync(conn, "ALTER TABLE Passages ADD COLUMN ModeIds TEXT NOT NULL DEFAULT ''", tx);
         if (!columns.Contains("ModeLabel")) await ExecAsync(conn, "ALTER TABLE Passages ADD COLUMN ModeLabel TEXT NULL", tx);
         if (!columns.Contains("ModeGlyph")) await ExecAsync(conn, "ALTER TABLE Passages ADD COLUMN ModeGlyph TEXT NULL", tx);
@@ -67,6 +72,14 @@ public static class SchemaUpgrade
         }
 
         await ExecAsync(conn, "ALTER TABLE Passages DROP COLUMN Modes", tx);
+    }
+
+    // v1 → v2: Turns.ClaudeSessionId (null for existing turns: their next question rebuilds context from text once).
+    private static async Task ToV2Async(DbConnection conn, DbTransaction tx)
+    {
+        var columns = await ColumnsAsync(conn, tx, "Turns");
+        if (columns.Count > 0 && !columns.Contains("ClaudeSessionId"))
+            await ExecAsync(conn, "ALTER TABLE Turns ADD COLUMN ClaudeSessionId TEXT NULL", tx);
     }
 
     /// <summary>The pre-v1 flag encoding → (canonical ids, label, glyph), using the built-in mode defaults.</summary>
