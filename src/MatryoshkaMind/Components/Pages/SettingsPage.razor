@@ -62,7 +62,17 @@
 
     <section class="mm-panel">
         <h2><span class="g">⌨</span>Highlight modes</h2>
-        <p class="mm-hint">Each mode is a piece of guidance for the unpacker, triggered by holding its key (or chord — any key works, not just modifiers) while releasing a drag-highlight. Holding several keys combines their modes; a chord wins over its parts (Ctrl+Shift beats Ctrl and Shift). Every enabled mode also appears in each card's ＋ menu. Edit the built-ins or add your own.</p>
+        <p class="mm-hint">Each mode is a piece of guidance for the unpacker, picked with its key (or chord — any key works, not just modifiers). Several modes combine; a chord wins over its parts (Ctrl+Shift beats Ctrl and Shift). Every enabled mode also appears in each card's ＋ menu. Edit the built-ins or add your own. Enter is reserved.</p>
+        <div class="mm-flow" role="radiogroup" aria-label="Highlight behaviour">
+            <label class="mm-check">
+                <input type="radio" name="mm-flow" checked="@(S.HighlightFlow == HighlightFlow.OneStep)" @onchange="() => Set(s => s.HighlightFlow = HighlightFlow.OneStep)" />
+                <span><b>One-step</b> <small>hold mode keys while releasing the drag; the menu shows as you drag</small></span>
+            </label>
+            <label class="mm-check">
+                <input type="radio" name="mm-flow" checked="@(S.HighlightFlow == HighlightFlow.TwoStep)" @onchange="() => Set(s => s.HighlightFlow = HighlightFlow.TwoStep)" />
+                <span><b>Two-step</b> <small>release the drag first; the menu appears, tap keys (or click rows) to toggle modes on and off, then press Enter to unpack (Esc cancels)</small></span>
+            </label>
+        </div>
         <ModeEditor />
         <div class="mm-row">
             <label class="mm-inline">Cancel window

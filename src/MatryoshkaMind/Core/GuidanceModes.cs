@@ -148,6 +148,12 @@ public static class GuidanceModes
         },
     ];
 
+    /// <summary>Keys no mode may use: Enter sends a two-step highlight.</summary>
+    public static readonly IReadOnlyList<string> ReservedKeys = ["Enter", "NumpadEnter"];
+
+    public static bool UsesReservedKey(string? hotkey) =>
+        !string.IsNullOrEmpty(hotkey) && hotkey.Split('+').Any(k => ReservedKeys.Contains(k));
+
     public static List<GuidanceMode> CloneDefaults() => Defaults.Select(d => d.Clone()).ToList();
 
     public static GuidanceMode? Default(string id) => Defaults.FirstOrDefault(d => d.Id == id);

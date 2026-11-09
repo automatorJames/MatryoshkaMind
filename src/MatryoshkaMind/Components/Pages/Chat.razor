@@ -181,7 +181,7 @@
 
     private void OnSettingsChanged(AppSettings s) => InvokeAsync(async () =>
     {
-        if (jsReady) await JS.InvokeVoidAsync("mm.configure", HotkeyMap(), ModeInfo(), s.CancelWindowSeconds);
+        if (jsReady) await JS.InvokeVoidAsync("mm.configure", HotkeyMap(), ModeInfo(), s.CancelWindowSeconds, s.HighlightFlow == HighlightFlow.TwoStep);
         await PushGlossary();
         StateHasChanged();
     });
@@ -191,7 +191,7 @@
         if (firstRender)
         {
             self = DotNetObjectReference.Create(this);
-            await JS.InvokeVoidAsync("mm.init", self, HotkeyMap(), ModeInfo(), Settings.Current.CancelWindowSeconds);
+            await JS.InvokeVoidAsync("mm.init", self, HotkeyMap(), ModeInfo(), Settings.Current.CancelWindowSeconds, Settings.Current.HighlightFlow == HighlightFlow.TwoStep);
             jsReady = true;
             await PushGlossary();
         }

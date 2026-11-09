@@ -110,6 +110,21 @@ public class GuidanceModeTests
     }
 
     [Fact]
+    public void Enter_is_reserved_and_unbound_on_load()
+    {
+        var s = new AppSettings();
+        s.Modes.Single(m => m.Id == "brief").Hotkey = "Control+Enter";
+        s.Modes.Single(m => m.Id == "example").Hotkey = "NumpadEnter";
+        Assert.True(SettingsService.MigrateModes(s));
+        Assert.Equal("", s.Modes.Single(m => m.Id == "brief").Hotkey);
+        Assert.Equal("", s.Modes.Single(m => m.Id == "example").Hotkey);
+        Assert.Equal("Shift", s.Modes.Single(m => m.Id == "illustrate").Hotkey);
+        Assert.False(GuidanceModes.UsesReservedKey("KeyE"));
+        Assert.False(SettingsService.MigrateModes(s));
+        Assert.Equal(HighlightFlow.OneStep, s.HighlightFlow);
+    }
+
+    [Fact]
     public void Tab_labels_come_from_the_snapshot()
     {
         Assert.Equal("Explain", new Passage().TabLabel);

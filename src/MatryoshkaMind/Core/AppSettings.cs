@@ -25,6 +25,9 @@ public sealed class AppSettings
 
     public int CancelWindowSeconds { get; set; } = 6;
 
+    /// <summary>One-step: hold mode keys while releasing the drag. Two-step: release first, then toggle modes and press Enter.</summary>
+    public HighlightFlow HighlightFlow { get; set; } = HighlightFlow.OneStep;
+
     // ---- library ------------------------------------------------------------
     public List<string> LibraryDirectories { get; set; } = [];
     public List<string> FileExtensions { get; set; } = [".txt", ".md", ".docx", ".doc"];
@@ -53,6 +56,8 @@ public sealed class AppSettings
     public AppSettings Clone() =>
         JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(this, SettingsService.Json), SettingsService.Json)!;
 }
+
+public enum HighlightFlow { OneStep, TwoStep }
 
 /// <summary>In-app settings persisted as JSON under the app data dir (no appsettings.json involvement).</summary>
 public sealed class SettingsService
@@ -143,6 +148,12 @@ public sealed class SettingsService
                 if (map.TryGetValue(oldKey, out var id) && s.Modes.FirstOrDefault(m => m.Id == id) is { } mode)
                     mode.Hotkey = binding ?? "";
             s.Hotkeys = null;
+            changed = true;
+        }
+        // Enter is reserved (it sends a two-step highlight).
+        foreach (var mode in s.Modes.Where(m => GuidanceModes.UsesReservedKey(m.Hotkey)))
+        {
+            mode.Hotkey = "";
             changed = true;
         }
         // New built-ins: slot each one in where it sits in the default order (before the next default the user

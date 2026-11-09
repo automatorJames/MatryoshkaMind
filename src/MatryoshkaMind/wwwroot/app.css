@@ -919,8 +919,9 @@ a.mm-doc:hover { background: color-mix(in srgb, var(--teal) 20%, transparent); }
 
 .mm-cursor-tip {
     position: fixed; z-index: 1000; pointer-events: none;
-    min-width: 200px; max-width: 280px;
-    padding: 8px 10px;
+    max-width: min(680px, calc(100vw - 16px));
+    max-height: calc(100vh - 16px); overflow-y: auto;
+    padding: 6px;
     border-radius: 12px;
     background: color-mix(in srgb, var(--surface2) 94%, transparent);
     border: 1px solid color-mix(in srgb, var(--gold) 40%, transparent);
@@ -931,14 +932,34 @@ a.mm-doc:hover { background: color-mix(in srgb, var(--teal) 20%, transparent); }
     transition: opacity .12s, transform .12s;
 }
 .mm-cursor-tip.on { opacity: 1; transform: none; }
-.mm-tip-mode { display: grid; grid-template-columns: 18px auto; gap: 0 6px; align-items: baseline; }
-.mm-tip-mode + .mm-tip-mode { margin-top: 4px; }
-.mm-tip-mode .g { color: var(--gold); grid-row: span 2; }
-.mm-tip-mode b { color: var(--text); }
-.mm-tip-mode .d { grid-column: 2; color: var(--muted); font-size: .76rem; }
-.mm-tip-foot { margin-top: 6px; color: var(--faint); font-size: .7rem; letter-spacing: .1em; text-transform: uppercase; }
-.mm-tip-keys { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line2); color: var(--faint); font-size: .72rem; }
-.mm-tip-keys kbd { font-size: .62rem; padding: .08rem .3rem; }
+/* Two-step: the menu stays put after release and its rows can be clicked. */
+.mm-cursor-tip.menu { pointer-events: auto; user-select: none; }
+.mm-cursor-tip.menu tr { cursor: pointer; }
+.mm-cursor-tip.menu tr:hover td { background: color-mix(in srgb, var(--gold) 12%, transparent); }
+
+/* hotkey · icon · name · description, no header; alternate rows banded */
+.mm-tip-table { border-collapse: separate; border-spacing: 0; width: 100%; }
+.mm-tip-table td { padding: 3px 8px; white-space: nowrap; vertical-align: baseline; transition: background .08s; }
+.mm-tip-table td:first-child { border-radius: 6px 0 0 6px; }
+.mm-tip-table td:last-child { border-radius: 0 6px 6px 0; }
+.mm-tip-table tr:nth-child(even) td { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.mm-tip-table .k { text-align: right; color: var(--faint); }
+.mm-tip-table .k i { font-style: normal; margin: 0 2px; font-size: .68rem; }
+.mm-tip-table .k kbd { font-size: .62rem; padding: .08rem .3rem; }
+.mm-tip-table .g { color: var(--gold); text-align: center; padding-left: 2px; padding-right: 2px; }
+.mm-tip-table .n { color: var(--text); font-weight: 600; }
+.mm-tip-table .d { color: var(--muted); font-size: .76rem; overflow: hidden; text-overflow: ellipsis; max-width: 360px; }
+/* keys partly held → faint tint; toggled on (two-step) → gold bar; the keys pick it right now → lit */
+.mm-tip-table tr.part td { background: color-mix(in srgb, var(--gold) 9%, transparent); }
+.mm-tip-table tr.sel td { background: color-mix(in srgb, var(--gold) 18%, transparent); }
+.mm-tip-table tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
+.mm-tip-table tr.press td { background: color-mix(in srgb, var(--gold) 32%, transparent); }
+.mm-tip-table tr.press .n, .mm-tip-table tr.sel .n { color: #fff; }
+.mm-tip-table tr.press .d, .mm-tip-table tr.sel .d { color: var(--text); }
+.mm-tip-foot { margin: 6px 8px 2px; color: var(--faint); font-size: .7rem; letter-spacing: .06em; }
+.mm-tip-foot b { color: var(--text); letter-spacing: 0; }
+.mm-tip-foot kbd { font-size: .6rem; padding: .06rem .28rem; letter-spacing: 0; }
+.mm-tip-table + .mm-tip-foot { padding-top: 6px; border-top: 1px dashed var(--line2); }
 
 .mm-gloss-tip {
     position: fixed; z-index: 1000; pointer-events: none;

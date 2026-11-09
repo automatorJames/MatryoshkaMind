@@ -27,6 +27,8 @@ window.mm = (() => {
   let suppressContext = false;   // swallow the context menu after a right-click cancel
   let askBox = null;             // the "Ask anything" popup, when open
   let pendingNav = null;         // a navigation letter that's also a mode key: acted on at release (see keydown)
+  let twoStep = false;           // highlight flow: false = hold keys while releasing, true = choose after release
+  let menu = null;               // the open two-step menu: { info, x, y, selected, down, chord }
   const vanishing = new Set();   // anchor ids hidden optimistically while the server catches up
 
   const MODIFIERS = { Shift: "Shift", Control: "Control", Alt: "Alt", Meta: "Meta" };
@@ -203,13 +205,19 @@ window.mm = (() => {
     toast("Highlight cancelled");
   }
 
-  function isModeKey(name) {
-    return Object.values(hotkeys).some(b => (b || "").split("+").includes(name));
+  function bindingKeys(b) {
+    return (b || "").split("+").map(s => s.trim()).filter(Boolean);
   }
 
-  function activeModes(ev) {
-    // Held keys from keydown tracking, plus the modifier flags on the mouse event itself
-    // (covers keys pressed before the window had focus).
+  function isModeKey(name) {
+    return Object.values(hotkeys).some(b => bindingKeys(b).includes(name));
+  }
+
+  function isEnter(name) { return name === "Enter" || name === "NumpadEnter"; }
+
+  // Held keys from keydown tracking, plus the modifier flags on the mouse event itself
+  // (covers keys pressed before the window had focus).
+  function heldKeys(ev) {
     const keysHeld = new Set(held);
     if (ev) {
       if (ev.ctrlKey) keysHeld.add("Control");
@@ -217,46 +225,165 @@ window.mm = (() => {
       if (ev.altKey) keysHeld.add("Alt");
       if (ev.metaKey) keysHeld.add("Meta");
     }
+    return keysHeld;
+  }
+
+  // The modes a set of keys selects: every binding whose keys are all in the set...
+  function modesFor(keysHeld) {
     const matches = [];
     for (const [mode, binding] of Object.entries(hotkeys)) {
-      const keys = (binding || "").split("+").map(s => s.trim()).filter(Boolean);
+      const keys = bindingKeys(binding);
       if (keys.length && keys.every(k => keysHeld.has(k))) matches.push({ mode, keys });
     }
-    // A chord supersedes its subsets (Ctrl+Shift → Restate, not Brief + Picture).
+    // ...except that a chord supersedes its subsets (Ctrl+Shift → Restate, not Brief + Picture).
     return matches
       .filter(m => !matches.some(o => o !== m && o.keys.length > m.keys.length && m.keys.every(k => o.keys.includes(k))))
       .map(m => m.mode);
   }
 
+  function activeModes(ev) { return modesFor(heldKeys(ev)); }
+
   // ------------------------------------------------------------- tooltips
+
+  function esc(s) {
+    return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  }
+
+  function modeLabel(m) { return modeInfo[m]?.label ?? m; }
 
   function ensureTip() {
     if (tip) return tip;
     tip = document.createElement("div");
     tip.className = "mm-cursor-tip";
+    // Two-step menu: clicking a row toggles it, like tapping its key.
+    tip.addEventListener("mousedown", e => {
+      if (!menu) return;
+      e.preventDefault();
+      const row = e.target.closest?.("tr[data-mode]");
+      if (row) { toggleMenuMode(row.dataset.mode); renderMenu(); }
+    });
     document.body.appendChild(tip);
     return tip;
   }
 
-  function showModeTip(x, y, ev) {
-    const sel = window.getSelection();
-    const hasSel = sel && !sel.isCollapsed;
-    const modes = activeModes(ev);
-    if (!hasSel && modes.length === 0) { hideTip(); return; }
-    const t = ensureTip();
-    if (modes.length) {
-      t.innerHTML = modes.map(m => `<div class="mm-tip-mode"><span class="g">${modeInfo[m]?.glyph ?? "✦"}</span><b>${modeInfo[m]?.label ?? m}</b><span class="d">${modeInfo[m]?.desc ?? ""}</span></div>`).join("")
-        + `<div class="mm-tip-foot">release to unpack</div>`;
-    } else {
-      t.innerHTML = `<div class="mm-tip-mode"><span class="g">◉</span><b>Unpack</b><span class="d">release to explain simply</span></div>`
-        + `<div class="mm-tip-keys">${Object.entries(hotkeys).slice(0, 9).map(([m, b]) => `<span><kbd>${prettyBinding(b)}</kbd> ${modeInfo[m]?.label ?? m}</span>`).join("")}${Object.keys(hotkeys).length > 9 ? `<span>+${Object.keys(hotkeys).length - 9} more</span>` : ""}</div>`;
-    }
-    t.style.left = Math.min(x + 18, window.innerWidth - 280) + "px";
-    t.style.top = Math.min(y + 20, window.innerHeight - 120) + "px";
+  // Every key-bound mode, one row each: hotkey · icon · name · description. Rows whose binding the keys
+  // select are lit ("press"); rows the keys only partly cover are tinted ("part"); toggled-on rows are "sel".
+  function modeTable(keys, selected) {
+    const active = new Set(modesFor(keys));
+    const rows = Object.entries(hotkeys).map(([m, b]) => {
+      const ks = bindingKeys(b);
+      const cls = [
+        selected?.has(m) ? "sel" : "",
+        active.has(m) ? "press" : ks.some(k => keys.has(k)) ? "part" : "",
+      ].filter(Boolean).join(" ");
+      return `<tr data-mode="${esc(m)}" class="${cls}">`
+        + `<td class="k">${ks.map(k => `<kbd>${esc(prettyKey(k))}</kbd>`).join("<i>+</i>")}</td>`
+        + `<td class="g">${esc(modeInfo[m]?.glyph ?? "✦")}</td>`
+        + `<td class="n">${esc(modeLabel(m))}</td>`
+        + `<td class="d">${esc(modeInfo[m]?.desc ?? "")}</td></tr>`;
+    }).join("");
+    return rows ? `<table class="mm-tip-table">${rows}</table>` : "";
+  }
+
+  // Beside the cursor, flipped/clamped so the whole (possibly tall) table stays on screen.
+  function placeTip(t, x, y) {
+    const w = t.offsetWidth, h = t.offsetHeight;
+    let left = x + 18;
+    if (left + w > window.innerWidth - 8) left = Math.max(8, x - 18 - w);
+    let top = y + 20;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - 8 - h);
+    t.style.left = left + "px";
+    t.style.top = top + "px";
     t.classList.add("on");
   }
 
-  function hideTip() { tip?.classList.remove("on"); }
+  // One-step: the table follows the cursor while dragging, lighting the modes the held keys pick.
+  function showModeTip(x, y, ev) {
+    if (twoStep) return;
+    const sel = window.getSelection();
+    const hasSel = sel && !sel.isCollapsed;
+    const keys = heldKeys(ev);
+    const modes = modesFor(keys);
+    if (!hasSel && modes.length === 0) { hideTip(); return; }
+    const t = ensureTip();
+    t.classList.remove("menu");
+    const foot = modes.length
+      ? `release to unpack · <b>${esc(modes.map(modeLabel).join(" + "))}</b>`
+      : "release to explain simply · hold keys to add modes";
+    t.innerHTML = modeTable(keys, null) + `<div class="mm-tip-foot">${foot}</div>`;
+    placeTip(t, x, y);
+  }
+
+  function hideTip() { if (!menu) tip?.classList.remove("on"); }
+
+  // ------------------------------------------------------ two-step menu
+  // After the drag is released the table stays put. A key (or chord) toggles its mode(s) once it has been
+  // pressed and fully released; Enter unpacks with whatever is on, Esc / clicking elsewhere cancels.
+
+  function openMenu(d, x, y) {
+    closeMenu(false);
+    paintPreview(d.range); // keep the phrase lit while choosing
+    menu = { info: d.info, x, y, selected: new Set(), down: new Set(), chord: new Set() };
+    renderMenu();
+  }
+
+  function renderMenu() {
+    if (!menu) return;
+    const t = ensureTip();
+    t.classList.add("menu");
+    const on = Object.keys(hotkeys).filter(m => menu.selected.has(m));
+    const what = on.length ? `<b>${esc(on.map(modeLabel).join(" + "))}</b>` : "explain simply";
+    t.innerHTML = modeTable(menu.chord, menu.selected)
+      + `<div class="mm-tip-foot">${what} · <kbd>Enter</kbd> unpack · <kbd>Esc</kbd> cancel</div>`;
+    placeTip(t, menu.x, menu.y);
+  }
+
+  function toggleMenuMode(m) {
+    if (menu.selected.has(m)) menu.selected.delete(m);
+    else menu.selected.add(m);
+  }
+
+  function closeMenu(keepPreview) {
+    if (!menu) return;
+    menu = null;
+    tip?.classList.remove("on", "menu");
+    if (!keepPreview) paintPreview(null);
+  }
+
+  async function submitMenu() {
+    const { info, selected, x, y } = menu;
+    const modes = Object.keys(hotkeys).filter(m => selected.has(m));
+    if (modes.includes("ask")) {
+      closeMenu(true);
+      openAsk(info, modes.filter(m => m !== "ask"), x, y);
+      return;
+    }
+    closeMenu(false);
+    await sendHighlight(info, modes, null);
+  }
+
+  function menuKeyDown(e) {
+    const name = keyName(e);
+    if (e.key === "Escape") { e.preventDefault(); closeMenu(false); toast("Highlight cancelled"); return; }
+    if (isEnter(name)) { e.preventDefault(); if (!e.repeat) submitMenu(); return; }
+    if (isModeKey(name) || e.key === "Alt") e.preventDefault();
+    if (e.repeat || menu.down.has(name)) return;
+    menu.down.add(name);
+    menu.chord.add(name);
+    renderMenu();
+  }
+
+  function menuKeyUp(e) {
+    const name = keyName(e);
+    if (!menu.down.delete(name)) return; // a key that was already down when the menu opened
+    if (isModeKey(name) || e.key === "Alt") e.preventDefault();
+    if (menu.down.size === 0) {
+      // The whole chord is up: that's one full press, so toggle what it selects.
+      for (const m of modesFor(menu.chord)) toggleMenuMode(m);
+      menu.chord.clear();
+    }
+    renderMenu();
+  }
 
   let lastMouse = { x: 0, y: 0 };
 
@@ -464,14 +591,15 @@ window.mm = (() => {
 
   // ---------------------------------------------------------------- init
 
-  function init(ref, keys, info, cancelSeconds) {
+  function init(ref, keys, info, cancelSeconds, twoStepFlow) {
     dotnet = ref;
-    configure(keys, info, cancelSeconds);
+    configure(keys, info, cancelSeconds, twoStepFlow);
     if (window.__mmInit) return;
     window.__mmInit = true;
 
     window.addEventListener("keydown", e => {
       held.add(keyName(e));
+      if (menu) { menuKeyDown(e); return; }
       if (askBox) return; // the popup's own handlers deal with keys
       if (e.key === "Escape" && downInPassage && !dragCancelled && !window.getSelection()?.isCollapsed) {
         cancelDrag(); e.preventDefault(); e.stopPropagation(); return;
@@ -502,6 +630,7 @@ window.mm = (() => {
 
     window.addEventListener("keyup", e => {
       held.delete(keyName(e));
+      if (menu) { menuKeyUp(e); return; }
       if (askBox) { unlockAskWhenReleased(); return; }
       if (pendingNav && pendingNav.name === keyName(e)) {
         const nav = pendingNav;
@@ -512,10 +641,16 @@ window.mm = (() => {
       if (downInPassage) showModeTip(lastMouse.x, lastMouse.y);
     }, true);
 
-    window.addEventListener("blur", () => { held.clear(); hideTip(); });
+    window.addEventListener("blur", () => {
+      held.clear();
+      // Keys released while the window was away never send keyup: drop the half-pressed chord.
+      if (menu) { menu.down.clear(); menu.chord.clear(); renderMenu(); }
+      hideTip();
+    });
 
     document.addEventListener("mousedown", e => {
       if (askBox && !askBox.contains(e.target)) closeAsk(false);
+      if (menu && !tip?.contains(e.target)) closeMenu(false);
       if (e.button === 2 && downInPassage && (e.buttons & 1)) {
         e.preventDefault();
         suppressContext = true;
@@ -555,6 +690,7 @@ window.mm = (() => {
 
     document.addEventListener("mouseup", async e => {
       if (e.button !== 0) return;
+      if (menu) return; // a click inside the two-step menu
       endDragVisuals();
       const started = downInPassage;
       downInPassage = null;
@@ -577,8 +713,9 @@ window.mm = (() => {
       clearTimeout(clickTimer);
       const d = describeSelection(sel.getRangeAt(0));
       if (!d) { paintPreview(null); return; }
-      const modes = activeModes(e);
       sel.removeAllRanges();
+      if (twoStep) { openMenu(d, e.clientX, e.clientY); return; }
+      const modes = activeModes(e);
       if (modes.includes("ask")) {
         paintPreview(d.range); // keep the phrase lit while the user types
         openAsk(d.info, modes.filter(m => m !== "ask"), e.clientX, e.clientY);
@@ -606,10 +743,17 @@ window.mm = (() => {
     });
   }
 
-  function configure(keys, info, cancelSeconds) {
+  function configure(keys, info, cancelSeconds, twoStepFlow) {
     hotkeys = keys || {};
     modeInfo = info || {};
     if (cancelSeconds) cancelWindowMs = cancelSeconds * 1000;
+    twoStep = !!twoStepFlow;
+    if (menu) {
+      if (twoStep) {
+        for (const m of [...menu.selected]) if (!(m in hotkeys)) menu.selected.delete(m);
+        renderMenu();
+      } else closeMenu(false);
+    }
   }
 
   async function sendHighlight(info, modes, askText) {

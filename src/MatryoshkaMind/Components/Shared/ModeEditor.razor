@@ -41,6 +41,7 @@
                         @foreach (var k in Composer.Pretty(m.Hotkey).Split(" + ")) { <kbd>@k</kbd> }
                     }
                     @if (dup is not null) { <span class="mm-warn">same as @dup</span> }
+                    @if (reservedFor == m.Id) { <span class="mm-warn">Enter is reserved — it sends a two-step highlight</span> }
                 </span>
                 <span class="mm-mode-actions">
                     <button class="mm-btn small ghost" @onclick="() => Capture(m.Id)" disabled="@(capturing is not null)">Key</button>
@@ -119,7 +120,7 @@
 
 @code {
     private List<GuidanceMode> Modes => Settings.Current.Modes;
-    private string? expanded, capturing, confirmDelete;
+    private string? expanded, capturing, confirmDelete, reservedFor;
 
     private void Toggle(string id) => expanded = expanded == id ? null : id;
 
@@ -133,10 +134,12 @@
     private async Task Capture(string id)
     {
         capturing = id;
+        reservedFor = null;
         StateHasChanged();
         var binding = await JS.InvokeAsync<string?>("mm.captureHotkey");
         capturing = null;
-        if (!string.IsNullOrEmpty(binding)) Edit(id, m => m.Hotkey = binding);
+        if (GuidanceModes.UsesReservedKey(binding)) reservedFor = id;
+        else if (!string.IsNullOrEmpty(binding)) Edit(id, m => m.Hotkey = binding);
     }
 
     private void Move(int index, int delta) => Settings.Update(s =>
