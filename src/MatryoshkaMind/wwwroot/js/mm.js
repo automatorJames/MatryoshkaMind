@@ -708,6 +708,7 @@ window.mm = (() => {
 
     document.addEventListener("mousemove", e => {
       lastMouse = { x: e.clientX, y: e.clientY };
+      lookAtCursor();
       if (downInPassage && (e.buttons & 1)) {
         if (dragCancelled) { window.getSelection()?.removeAllRanges(); return; }
         // Live preview of exactly what will be unpacked: whole words only.
@@ -764,6 +765,8 @@ window.mm = (() => {
     });
 
     document.addEventListener("click", e => {
+      const got = e.target.closest?.('[data-act="got"]');
+      if (got && !got.classList.contains("on")) petalBurst(got); // marking understood, not unmarking
       const doc = e.target.closest?.("a.mm-doc");
       if (doc) {
         e.preventDefault();
@@ -906,6 +909,55 @@ window.mm = (() => {
   }
 
   function hideGloss() { glossTip?.classList.remove("on"); }
+
+  // ------------------------------------------------------------- whimsy
+
+  const calm = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+  // Every doll on screen keeps an eye on the cursor.
+  let lookQueued = false;
+  function lookAtCursor() {
+    if (lookQueued || calm()) return;
+    lookQueued = true;
+    requestAnimationFrame(() => {
+      lookQueued = false;
+      document.querySelectorAll("svg.doll").forEach(svg => {
+        const r = svg.getBoundingClientRect();
+        if (!r.width) return;
+        const ex = r.left + r.width * .5, ey = r.top + r.height * (32 / 140); // eye line in the 100×140 doll
+        const dx = lastMouse.x - ex, dy = lastMouse.y - ey;
+        const d = Math.hypot(dx, dy) || 1;
+        const k = Math.min(d / 160, 1) * 2.4 / d; // up to 2.4 doll units, easing in near the doll
+        const eyes = svg.querySelector(".doll-eyes");
+        if (eyes) eyes.style.translate = `${(dx * k).toFixed(2)}px ${(dy * k * .8).toFixed(2)}px`;
+      });
+    });
+  }
+
+  // Marking something understood throws a little handful of folk petals.
+  function petalBurst(el) {
+    if (calm()) return;
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const glyphs = ["✿", "❀", "✾", "❁", "✽"];
+    const colors = ["var(--vermilion)", "var(--gold)", "var(--teal)", "var(--rose)", "var(--jade)"];
+    for (let i = 0; i < 12; i++) {
+      const p = document.createElement("span");
+      p.className = "mm-petal";
+      p.textContent = glyphs[i % glyphs.length];
+      const a = (i / 12) * Math.PI * 2 + Math.random() * .5;
+      const dist = 34 + Math.random() * 34;
+      p.style.left = cx + "px";
+      p.style.top = cy + "px";
+      p.style.color = colors[i % colors.length];
+      p.style.setProperty("--dx", (Math.cos(a) * dist).toFixed(1) + "px");
+      p.style.setProperty("--dy", (Math.sin(a) * dist + 26).toFixed(1) + "px"); // drift down as they fall
+      p.style.setProperty("--r", ((Math.random() - .5) * 540).toFixed(0) + "deg");
+      p.style.animationDelay = (Math.random() * 60).toFixed(0) + "ms";
+      document.body.appendChild(p);
+      setTimeout(() => p.remove(), 1200);
+    }
+  }
 
   // ------------------------------------------------------ misc helpers
 

@@ -38,6 +38,8 @@ public sealed class AppSettings
     public bool RedactSecrets { get; set; } = true;
     public string NotesFolderName { get; set; } = "MatryoshkaMind";
     public bool LibraryEnabled { get; set; } = true;
+    /// <summary>If set, files last modified before this (local) date are left out of the library.</summary>
+    public DateTime? LibraryModifiedAfter { get; set; }
 
     // ---- opt-in AI summaries --------------------------------------------------
     public bool AiSummariesEnabled { get; set; }

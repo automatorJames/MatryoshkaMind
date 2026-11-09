@@ -25,8 +25,14 @@ public sealed partial class ThemePalette
     public string Jade { get; set; } = "#7fd18b";
     /// <summary>Film-grain strength, 0–0.15 (the overlay is drawn at 4× this opacity).</summary>
     public double Grain { get; set; } = 0.045;
-    /// <summary>Faint folk-flower pattern on the background.</summary>
+    /// <summary>Whether the grain re-jitters like projected film, or stays still as plain texture.</summary>
+    public bool GrainMotion { get; set; } = true;
+    /// <summary>Faint repeating pattern on the background.</summary>
     public bool Pattern { get; set; } = true;
+    /// <summary>Which background pattern (an id from <see cref="BackgroundPatterns.All"/>).</summary>
+    public string PatternStyle { get; set; } = BackgroundPatterns.DefaultId;
+    /// <summary>Background pattern opacity, 0–0.3.</summary>
+    public double PatternOpacity { get; set; } = BackgroundPatterns.DefaultOpacity;
 
     public ThemePalette Clone() => (ThemePalette)MemberwiseClone();
 
@@ -118,8 +124,9 @@ public sealed partial class ThemePalette
         sb.Append($"--bg:{Bg};--surface:{Surface};--text:{Text};--muted:{Muted};");
         sb.Append($"--vermilion:{Vermilion};--gold:{Gold};--teal:{Teal};--rose:{Rose};--cobalt:{Cobalt};--jade:{Jade};");
         sb.Append($"--grain:{Math.Clamp(Grain, 0, 0.15).ToString("0.###", c)};");
+        sb.Append(GrainMotion ? "--grain-anim:mm-grain;" : "--grain-anim:none;");
         sb.Append($"--doll-skin:{Mix(Text, "#ffd9c0", 0.5)};--doll-hair:{Mix(Bg, Text, 0.18)};--doll-ink:{Mix(Bg, "#000000", 0.4)};");
-        sb.Append(Pattern ? $"--pattern:url(\"{PatternUri()}\");" : "--pattern:none;");
+        sb.Append(Pattern ? $"--pattern:url(\"{PatternUri(PatternStyle, PatternOpacity)}\");" : "--pattern:none;");
         sb.Append(IsLight(Bg) ? "color-scheme:light;" : "color-scheme:dark;");
         sb.Append('}');
 
@@ -140,14 +147,9 @@ public sealed partial class ThemePalette
     public string IllustrationCss() =>
         $":root{{color-scheme:{(IsLight(Bg) ? "light" : "dark")}}}html,body{{margin:0;background:transparent;color:{Text}}}text{{fill:{Text}}}";
 
-    private string PatternUri()
-    {
-        string E(string hex) => "%23" + hex.TrimStart('#');
-        return "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E" +
-               $"%3Cg fill='none' stroke='{E(Gold)}' stroke-opacity='.045'%3E%3Ccircle cx='60' cy='60' r='5'/%3E" +
-               "%3Cpath d='M60 45c4.5 6 4.5 10 0 15-4.5-5-4.5-9 0-15zM60 75c4.5-6 4.5-10 0-15-4.5 5-4.5 9 0 15zM45 60c6 4.5 10 4.5 15 0-5-4.5-9-4.5-15 0zM75 60c-6 4.5-10 4.5-15 0 5-4.5 9-4.5 15 0z'/%3E%3C/g%3E" +
-               $"%3Cg fill='{E(Vermilion)}' fill-opacity='.05'%3E%3Ccircle cx='0' cy='0' r='3'/%3E%3Ccircle cx='120' cy='0' r='3'/%3E%3Ccircle cx='0' cy='120' r='3'/%3E%3Ccircle cx='120' cy='120' r='3'/%3E%3C/g%3E%3C/svg%3E";
-    }
+    /// <summary>A background pattern tile in this theme's colours, as a data: URI.</summary>
+    public string PatternUri(string style, double opacity) =>
+        "data:image/svg+xml," + Uri.EscapeDataString(BackgroundPatterns.Svg(style, this, Math.Clamp(opacity, 0, 0.3)));
 
     public static (int r, int g, int b) Rgb(string hex)
     {

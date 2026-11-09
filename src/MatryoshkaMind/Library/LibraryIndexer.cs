@@ -38,7 +38,7 @@ public sealed class LibraryIndexer : BackgroundService
 
     private static string Signature(AppSettings s) => string.Join("|",
         s.LibraryEnabled, string.Join(";", s.LibraryDirectories), string.Join(";", s.FileExtensions), s.IncludePdf,
-        string.Join(";", s.ExclusionPatterns), s.MaxFileSizeMb);
+        string.Join(";", s.ExclusionPatterns), s.MaxFileSizeMb, s.LibraryModifiedAfter?.ToString("yyyy-MM-dd"));
 
     public IndexerState State { get; private set; } = IndexerState.Idle;
     public int Processed { get; private set; }
@@ -98,6 +98,7 @@ public sealed class LibraryIndexer : BackgroundService
         if (s.IncludePdf) exts.Add(".pdf");
         var excluder = new GlobMatcher(s.ExclusionPatterns);
         var maxBytes = (long)(s.MaxFileSizeMb * 1024 * 1024);
+        var cutoff = s.LibraryModifiedAfter?.Date;
         var known = _index.Snapshot();
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var work = new List<(string path, string root, FileInfo fi)>();
@@ -114,6 +115,7 @@ public sealed class LibraryIndexer : BackgroundService
                 FileInfo fi;
                 try { fi = new FileInfo(path); } catch { continue; }
                 if (fi.Length > maxBytes || fi.Name.StartsWith("~$")) continue; // Office lock files
+                if (cutoff is { } c && fi.LastWriteTime < c) continue;          // older than the cutoff: dropped if indexed
                 present.Add(path);
                 Seen++;
                 if (known.TryGetValue(path, out var k) && k.size == fi.Length && k.mtime == fi.LastWriteTimeUtc.Ticks) continue;

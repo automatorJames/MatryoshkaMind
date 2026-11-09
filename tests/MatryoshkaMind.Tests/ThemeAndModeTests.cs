@@ -75,3 +75,35 @@ public class ThemeTests
         Assert.Equal("#000000", a.Gold);
     }
 }
+
+public class BackgroundPatternTests
+{
+    [Fact]
+    public void Every_pattern_is_well_formed_svg_in_theme_colours()
+    {
+        var t = ThemePresets.All.Single(p => p.Name == "Gzhel Porcelain");
+        Assert.Equal(10, BackgroundPatterns.All.Length);
+        Assert.Equal(BackgroundPatterns.All.Length, BackgroundPatterns.All.Select(p => p.Id).Distinct().Count());
+        foreach (var p in BackgroundPatterns.All)
+        {
+            var svg = BackgroundPatterns.Svg(p.Id, t, 0.05);
+            var doc = System.Xml.Linq.XDocument.Parse(svg);                 // throws if malformed
+            Assert.Equal("svg", doc.Root!.Name.LocalName);
+            Assert.Contains("opacity='0.05'", svg);
+            Assert.DoesNotContain("#e8463a", svg);                             // default-theme colours don't leak in
+        }
+    }
+
+    [Fact]
+    public void Pattern_settings_reach_the_css()
+    {
+        var t = ThemePresets.Default.Clone();
+        t.PatternStyle = "waves";
+        t.PatternOpacity = 0.12;
+        Assert.Contains(Uri.EscapeDataString("opacity='0.12'"), t.ToCss());
+        t.Pattern = false;
+        Assert.Contains("--pattern:none;", t.ToCss());
+        t.GrainMotion = false;
+        Assert.Contains("--grain-anim:none;", t.ToCss());
+    }
+}
