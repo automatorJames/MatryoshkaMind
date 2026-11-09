@@ -24,7 +24,8 @@ window.mm = (() => {
   let refreshQueued = false;
   let mentionOpen = false;
   let dragCancelled = false;     // Esc / right-click during a drag
-  let askArmed = false;          // one-step: Esc during a drag switched it to "ask your own question"
+  let askArmed = false;
+  let swallowMouseup = false;    // the release of a click inside the two-step menu          // one-step: Esc during a drag switched it to "ask your own question"
   let suppressContext = false;   // swallow the context menu after a right-click cancel
   let askBox = null;             // the "Ask anything" popup, when open
   let pendingNav = null;         // a navigation letter that's also a mode key: acted on at release (see keydown)
@@ -282,6 +283,7 @@ window.mm = (() => {
       if (!menu) return;
       e.preventDefault();
       e.stopPropagation();
+      swallowMouseup = true; // ...and its release isn't the end of a highlight either
       if (e.target.closest?.("tr[data-ask]")) { menuAsk(); return; }
       const row = e.target.closest?.("tr[data-mode]");
       if (row) { menu.selected.add(row.dataset.mode); submitMenu(); }
@@ -762,7 +764,7 @@ window.mm = (() => {
 
     document.addEventListener("mouseup", async e => {
       if (e.button !== 0) return;
-      if (menu) return; // a click inside the two-step menu
+      if (menu || swallowMouseup) { swallowMouseup = false; return; } // a click inside the two-step menu
       endDragVisuals();
       const started = downInPassage;
       downInPassage = null;
