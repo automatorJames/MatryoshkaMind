@@ -120,7 +120,27 @@ window.mm = (() => {
 
   // -------------------------------------------------------------- selection
 
+  // A drag that starts or ends in a margin (list-item padding, a bullet, space between paragraphs) gives a range
+  // whose ends aren't inside any block's text. Pull such ends in to the first / last block the range covers, in
+  // the passage the selection belongs to.
+  function clampToBlocks(range) {
+    const blockOf = n => (n.nodeType === 1 ? n : n.parentElement)?.closest("[data-block]");
+    const sIn = blockOf(range.startContainer), eIn = blockOf(range.endContainer);
+    if (sIn && eIn) return range;
+    const common = range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
+    const passage = sIn?.closest("[data-passage]") ?? eIn?.closest("[data-passage]") ?? common?.closest("[data-passage]")
+      ?? [...document.querySelectorAll("[data-passage]")].find(p => range.intersectsNode(p) && [...ownBodies(p).values()].some(b => range.intersectsNode(b)));
+    if (!passage) return range;
+    const covered = [...ownBodies(passage).entries()].sort((a, b) => a[0] - b[0]).map(([, b]) => b).filter(b => range.intersectsNode(b));
+    if (!covered.length) return range;
+    const r = range.cloneRange();
+    if (!sIn) r.setStart(covered[0], 0);
+    if (!eIn) { const last = covered[covered.length - 1]; r.setEnd(last, last.childNodes.length); }
+    return r;
+  }
+
   function describeSelection(range) {
+    range = clampToBlocks(range);
     const sBody = (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement)?.closest("[data-block]");
     let eBody = (range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement)?.closest("[data-block]");
     if (!sBody || !eBody) return null;
@@ -707,7 +727,11 @@ window.mm = (() => {
       dragCancelled = false;
       askArmed = false;
       const body = e.target.closest?.("[data-block]");
-      downInPassage = body ? body.closest("[data-passage]") : null;
+      // A highlight may start in a passage's margins too (list padding, bullets, between paragraphs), just not
+      // on its controls.
+      downInPassage = body ? body.closest("[data-passage]")
+        : e.target.closest?.("button, a, input, textarea, select, iframe, .mm-card-head, .mm-tabs") ? null
+        : e.target.closest?.("[data-passage]") ?? null;
       if (downInPassage) pendingNav = null; // the held letter is choosing a mode, not navigating
       // Shift is a highlight key: don't let Shift+press extend some stale selection.
       if (downInPassage && e.shiftKey) window.getSelection()?.removeAllRanges();
