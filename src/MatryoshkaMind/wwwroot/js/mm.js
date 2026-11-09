@@ -256,13 +256,15 @@ window.mm = (() => {
     if (tip) return tip;
     tip = document.createElement("div");
     tip.className = "mm-cursor-tip";
-    // Two-step menu: clicking a row toggles it, like tapping its key.
+    // Two-step menu: clicking a row unpacks with that mode right away (plus any toggled with keys).
+    // stopPropagation: the document's "clicked outside the menu" handler mustn't see this press.
     tip.addEventListener("mousedown", e => {
       if (!menu) return;
       e.preventDefault();
+      e.stopPropagation();
       if (e.target.closest?.("tr[data-ask]")) { menuAsk(); return; }
       const row = e.target.closest?.("tr[data-mode]");
-      if (row) { toggleMenuMode(row.dataset.mode); renderMenu(); }
+      if (row) { menu.selected.add(row.dataset.mode); submitMenu(); }
     });
     document.body.appendChild(tip);
     return tip;
@@ -336,7 +338,8 @@ window.mm = (() => {
 
   // ------------------------------------------------------ two-step menu
   // After the drag is released the table stays put. A key (or chord) toggles its mode(s) once it has been
-  // pressed and fully released; Enter unpacks with whatever is on, Esc / clicking elsewhere cancels.
+  // pressed and fully released; Enter unpacks with whatever is on, clicking a row unpacks with that one too,
+  // Ctrl+C copies the phrase, Esc switches to Ask (again: cancel), clicking elsewhere cancels.
 
   function openMenu(d, x, y) {
     closeMenu(false);
@@ -353,7 +356,7 @@ window.mm = (() => {
     const what = on.length ? `<b>${esc(on.map(modeLabel).join(" + "))}</b>` : "explain simply";
     const escape = canAsk() ? "<kbd>Esc</kbd> ask your own · <kbd>Esc</kbd><kbd>Esc</kbd> cancel" : "<kbd>Esc</kbd> cancel";
     t.innerHTML = modeTable(menu.chord, menu.selected)
-      + `<div class="mm-tip-foot">${what} · <kbd>Enter</kbd> unpack · ${escape}</div>`;
+      + `<div class="mm-tip-foot">${what} · <kbd>Enter</kbd> or click unpack · ${escape} · <kbd>Ctrl</kbd><kbd>C</kbd> copy</div>`;
     placeTip(t, menu.x, menu.y);
   }
 
@@ -396,6 +399,14 @@ window.mm = (() => {
       return;
     }
     if (isEnter(name)) { e.preventDefault(); if (!e.repeat) submitMenu(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyC") {
+      // Copy, as usual: the phrase (as read, without KaTeX's hidden duplicate text), and dismiss the menu.
+      e.preventDefault();
+      const text = menu.info.text;
+      closeMenu(false);
+      navigator.clipboard.writeText(text).then(() => toast("Copied"), () => toast("Couldn't copy", "bad"));
+      return;
+    }
     if (isModeKey(name) || e.key === "Alt") e.preventDefault();
     if (e.repeat || menu.down.has(name)) return;
     menu.down.add(name);
@@ -685,7 +696,7 @@ window.mm = (() => {
 
     document.addEventListener("mousedown", e => {
       if (askBox && !askBox.contains(e.target)) closeAsk(false);
-      if (menu && !tip?.contains(e.target)) closeMenu(false);
+      if (menu && !e.composedPath().includes(tip)) closeMenu(false);
       if (e.button === 2 && downInPassage && (e.buttons & 1)) {
         e.preventDefault();
         suppressContext = true;
