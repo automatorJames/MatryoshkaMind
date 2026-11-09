@@ -333,10 +333,13 @@ window.mm = (() => {
     t.classList.add("menu");
     const on = Object.keys(hotkeys).filter(m => menu.selected.has(m));
     const what = on.length ? `<b>${esc(on.map(modeLabel).join(" + "))}</b>` : "explain simply";
+    const escape = canAsk() ? "<kbd>Esc</kbd> ask instead · <kbd>Esc</kbd><kbd>Esc</kbd> cancel" : "<kbd>Esc</kbd> cancel";
     t.innerHTML = modeTable(menu.chord, menu.selected)
-      + `<div class="mm-tip-foot">${what} · <kbd>Enter</kbd> unpack · <kbd>Esc</kbd> cancel</div>`;
+      + `<div class="mm-tip-foot">${what} · <kbd>Enter</kbd> unpack · ${escape}</div>`;
     placeTip(t, menu.x, menu.y);
   }
+
+  function canAsk() { return "ask" in modeInfo; } // modeInfo holds the enabled modes
 
   function toggleMenuMode(m) {
     if (menu.selected.has(m)) menu.selected.delete(m);
@@ -364,7 +367,15 @@ window.mm = (() => {
 
   function menuKeyDown(e) {
     const name = keyName(e);
-    if (e.key === "Escape") { e.preventDefault(); closeMenu(false); toast("Highlight cancelled"); return; }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      // First Esc: drop the menu and any toggled modes, and just ask a question about the phrase (a second Esc,
+      // in the Ask box, cancels). If Ask is disabled, Esc cancels straight away.
+      const { info, x, y } = menu;
+      if (canAsk()) { closeMenu(true); openAsk(info, [], x, y); }
+      else { closeMenu(false); toast("Highlight cancelled"); }
+      return;
+    }
     if (isEnter(name)) { e.preventDefault(); if (!e.repeat) submitMenu(); return; }
     if (isModeKey(name) || e.key === "Alt") e.preventDefault();
     if (e.repeat || menu.down.has(name)) return;

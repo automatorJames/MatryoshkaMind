@@ -70,7 +70,7 @@
             </label>
             <label class="mm-check">
                 <input type="radio" name="mm-flow" checked="@(S.HighlightFlow == HighlightFlow.TwoStep)" @onchange="() => Set(s => s.HighlightFlow = HighlightFlow.TwoStep)" />
-                <span><b>Two-step</b> <small>release the drag first; the menu appears, tap keys (or click rows) to toggle modes on and off, then press Enter to unpack (Esc cancels)</small></span>
+                <span><b>Two-step</b> <small>release the drag first; the menu appears, tap keys (or click rows) to toggle modes on and off, then press Enter to unpack. Esc switches to asking your own question about the phrase; a second Esc cancels</small></span>
             </label>
         </div>
         <ModeEditor />
