@@ -4,6 +4,23 @@ namespace MatryoshkaMind.Tests;
 
 public class ThemeTests
 {
+    [Fact]
+    public void Favicon_follows_the_palette()
+    {
+        // The default theme reproduces the static wwwroot/favicon.svg exactly, so the two can't drift apart.
+        var dir = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(dir, "MatryoshkaMind.slnx"))) dir = Path.GetDirectoryName(dir)!;
+        var file = File.ReadAllText(Path.Combine(dir, "src", "MatryoshkaMind", "wwwroot", "favicon.svg")).Trim();
+        Assert.Equal(file, ThemePresets.Default.FaviconSvg());
+
+        var gzhel = ThemePresets.All.Single(p => p.Name == "Gzhel Porcelain");
+        var svg = gzhel.FaviconSvg();
+        Assert.Contains($"fill=\"{gzhel.Vermilion}\"", svg);
+        Assert.Contains($"fill=\"{gzhel.Gold}\"", svg);
+        Assert.DoesNotContain("#e8463a", svg);
+        Assert.StartsWith("data:image/svg+xml,%3Csvg", gzhel.FaviconDataUri());
+    }
+
     [Theory]
     [InlineData("#ABC", "#aabbcc")]
     [InlineData("e8463a", "#e8463a")]

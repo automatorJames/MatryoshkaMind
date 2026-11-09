@@ -1,5 +1,9 @@
-@* Injects the active palette as CSS custom properties (plus the ::highlight rules that can't use var()). *@
+@* Injects the active palette as CSS custom properties (plus the ::highlight rules that can't use var()),
+   and the doll favicon recoloured to match (the head is interactive, so it follows palette changes live). *@
 <style id="mm-theme">@((MarkupString)Palette.ToCss())</style>
+<HeadContent>
+    <link rel="icon" type="image/svg+xml" href="@Palette.FaviconDataUri()" />
+</HeadContent>
 
 @code {
     [Parameter, EditorRequired] public ThemePalette Palette { get; set; } = default!;

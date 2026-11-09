@@ -96,6 +96,19 @@ public sealed partial class ThemePalette
 
     // ------------------------------------------------------------------ CSS
 
+    /// <summary>The doll favicon (wwwroot/favicon.svg) in this theme's colours: primary-accent body, gilt flower.</summary>
+    public string FaviconSvg() =>
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 140\">"
+        + $"<path d=\"M17 80 C 12 102, 15 124, 30 135 L 70 135 C 85 124, 88 102, 83 80 Z\" fill=\"{Vermilion}\"/>"
+        + $"<path d=\"M17 80 C 17 62, 25 50, 31 44 C 22 35, 23 13, 50 7 C 77 13, 78 35, 69 44 C 75 50, 83 62, 83 80 Z\" fill=\"{Vermilion}\"/>"
+        + "<ellipse cx=\"50\" cy=\"31\" rx=\"16.5\" ry=\"15.5\" fill=\"#f8e3cf\"/>"
+        + "<path d=\"M33.5 27 C 37 16, 63 16, 66.5 27 C 60 22.5, 40 22.5, 33.5 27 Z\" fill=\"#3a1d2c\"/>"
+        + "<circle cx=\"44\" cy=\"32\" r=\"2.2\" fill=\"#2a1420\"/><circle cx=\"56\" cy=\"32\" r=\"2.2\" fill=\"#2a1420\"/>"
+        + $"<circle cx=\"50\" cy=\"106\" r=\"11\" fill=\"{Gold}\"/><circle cx=\"50\" cy=\"106\" r=\"4.5\" fill=\"{Text}\"/></svg>";
+
+    /// <summary>The themed favicon as a data: URI, for the page's &lt;link rel="icon"&gt;.</summary>
+    public string FaviconDataUri() => "data:image/svg+xml," + Uri.EscapeDataString(FaviconSvg());
+
     /// <summary>The theme as CSS: custom properties plus the ::highlight() rules (which can't use var()).</summary>
     public string ToCss()
     {
