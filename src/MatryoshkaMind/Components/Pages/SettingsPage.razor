@@ -173,6 +173,32 @@
     </section>
 
     <section class="mm-panel">
+        <h2><span class="g">?</span>Quizzes</h2>
+        <p class="mm-hint">“Quiz me” under each answer checks your understanding in the style picked beside it: flashcards, an interactive multiple-choice page, or <i>explain it back</i> — you explain the idea in your own words (typed or spoken) and the tutor probes until it holds up.</p>
+        <div class="mm-grid">
+            <label>
+                <span>Tutor's voice <small>for reading explain-it-back aloud</small></span>
+                <select value="@S.QuizVoice" @onchange="e => Set(s => s.QuizVoice = e.Value?.ToString() ?? string.Empty)">
+                    <option value="">Automatic (a voice on this computer)</option>
+                    @foreach (var v in voices)
+                    {
+                        <option value="@v.Name">@v.Name@(v.Local ? "" : " — online")</option>
+                    }
+                </select>
+            </label>
+            <label class="mm-check">
+                <input type="checkbox" checked="@S.QuizSpeak" @onchange="e => Set(s => s.QuizSpeak = (bool)e.Value!)" />
+                <span>Read the tutor's messages aloud</span>
+            </label>
+            <label class="mm-check">
+                <input type="checkbox" checked="@S.QuizHandsFree" @onchange="e => Set(s => s.QuizHandsFree = (bool)e.Value!)" />
+                <span>Hands-free <small>listen after the tutor speaks; send when you pause</small></span>
+            </label>
+        </div>
+        <p class="mm-hint">Privacy: voices marked “online”, and speaking your answers (🎙), use the browser's speech services — Chrome sends the audio to Google, Edge to Microsoft, for transcription. Voices on this computer stay local.</p>
+    </section>
+
+    <section class="mm-panel">
         <h2><span class="g">▥</span>Library</h2>
         <p class="mm-hint">Folders MatryoshkaMind may read (read-only) to search, recall and aggregate your own documents. It can only <i>create</i> new Markdown notes, inside a “@S.NotesFolderName” subfolder of the first folder.</p>
         <label class="mm-check">
@@ -295,6 +321,20 @@
     // Slider positions live here, not straight from settings: re-rendering a range input from settings while it's
     // being dragged fights the thumb (each server round trip snaps it back to an older value).
     private double grainUi, patternUi;
+    private List<VoiceInfo> voices = [];
+    public sealed record VoiceInfo(string Name, string Lang, bool Local);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        // Browsers load their voice list lazily: ask again shortly if it's empty at first.
+        for (var i = 0; i < 4 && voices.Count == 0; i++)
+        {
+            try { voices = await JS.InvokeAsync<List<VoiceInfo>>("mm.voices"); } catch { return; }
+            if (voices.Count == 0) await Task.Delay(400);
+        }
+        if (voices.Count > 0) StateHasChanged();
+    }
     private static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
 
     protected override void OnInitialized()

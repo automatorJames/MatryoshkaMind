@@ -1,52 +1,299 @@
+@* The turn's quiz, in whichever style it was started: flashcards, an interactive multiple-choice page, or an
+   explain-it-back conversation (typed or spoken; the tutor can read its turns aloud). *@
+@implements IDisposable
+@inject IJSRuntime JS
+@inject SettingsService Settings
 @{
-    var items = Engine.ReadQuiz(Turn);
+    var state = QuizState.Read(Turn);
+    var busy = Ctx.Engine.IsQuizzing(Turn);
+    var s = Settings.Current;
 }
-@if (items.Count > 0 && !dismissed)
+@if (state is not null && !dismissed)
 {
-    <section class="mm-quiz">
+    <section class="mm-quiz @StyleClass(state.Style)">
         <header>
-            <span class="t">Check yourself</span>
-            <span class="score">@(marks.Count(m => m.Value)) / @items.Count got it</span>
-            <button class="mm-icon-btn" title="Hide quiz" @onclick="() => dismissed = true">✕</button>
+            <span class="t">@Title(state.Style)</span>
+            @if (state.Style == QuizStyle.Flashcards && state.Cards is { } cards)
+            {
+                <span class="score">@(marks.Count(m => m.Value)) / @cards.Count got it</span>
+            }
+            else if (state.Style == QuizStyle.ExplainBack)
+            {
+                @if (state.Solid) { <span class="mm-quiz-solid" title="The tutor judged your explanation solid">✓ solid</span> }
+                <span class="mm-quiz-toggles">
+                    @if (support.Tts)
+                    {
+                        <label class="mm-check" title="Read the tutor's messages aloud">
+                            <input type="checkbox" checked="@s.QuizSpeak" @onchange="e => SetSpeak((bool)e.Value!)" /><span>🔊 Read aloud</span>
+                        </label>
+                    }
+                    @if (support.Stt)
+                    {
+                        <label class="mm-check" title="After the tutor speaks, listen for your answer and send it when you pause">
+                            <input type="checkbox" checked="@s.QuizHandsFree" @onchange="e => SetHandsFree((bool)e.Value!)" /><span>Hands-free</span>
+                        </label>
+                    }
+                </span>
+            }
+            <button class="mm-icon-btn mm-quiz-close" title="Hide quiz" @onclick="Hide">✕</button>
         </header>
-        @for (var i = 0; i < items.Count; i++)
+
+        @switch (state.Style)
         {
-            var idx = i;
-            var q = items[i];
-            <div class="mm-quiz-item @(revealed.Contains(idx) ? "open" : "")">
-                <div class="q"><span class="n">@(idx + 1)</span>@q.Q</div>
-                @if (revealed.Contains(idx))
+            case QuizStyle.MultipleChoice:
+                <iframe class="mm-quiz-frame" sandbox="allow-scripts" data-frame="@FrameId" title="Multiple-choice quiz"
+                        srcdoc="@ChatContext.BuildIllustrationDoc(FrameId, state.Html ?? "", Ctx.Settings().Theme)"></iframe>
+                break;
+
+            case QuizStyle.ExplainBack:
+                <div class="mm-quiz-chat">
+                    @foreach (var m in state.Chat ?? [])
+                    {
+                        <div class="msg @(m.IsTutor ? "tutor" : "you")">
+                            <span class="who">@(m.IsTutor ? "Tutor" : "You")</span>
+                            <p>@m.Text</p>
+                            @if (m.IsTutor && support.Tts)
+                            {
+                                <button class="mm-icon-btn replay" title="Read this aloud" @onclick="() => Speak(m.Text)">🔊</button>
+                            }
+                        </div>
+                    }
+                    @if (busy)
+                    {
+                        <div class="msg tutor pending"><span class="who">Tutor</span><p><span class="mm-dots"><i></i><i></i><i></i></span></p></div>
+                    }
+                </div>
+                <form class="mm-quiz-input" @onsubmit="Send">
+                    <textarea @ref="input" rows="2" placeholder="@(listening ? "Listening… speak your answer" : "Explain it in your own words… (Enter sends, Shift+Enter for a new line)")"
+                              @bind="draft" @bind:event="oninput" @onfocus="StopSpeaking"></textarea>
+                    @if (support.Stt)
+                    {
+                        <button type="button" class="mm-mic @(listening ? "on" : "")" title="@(listening ? "Stop listening" : "Speak your answer")" @onclick="ToggleMic">🎙</button>
+                    }
+                    <button type="submit" class="mm-btn small" disabled="@(busy || string.IsNullOrWhiteSpace(draft))">Send</button>
+                </form>
+                @if (speechNote is not null) { <p class="mm-hint">@speechNote</p> }
+                break;
+
+            default:
+                var items = state.Cards ?? [];
+                for (var i = 0; i < items.Count; i++)
                 {
-                    <div class="a">@q.A</div>
-                    <div class="mm-row">
-                        <button class="mm-pill @(marks.GetValueOrDefault(idx) ? "on" : "")" @onclick="() => marks[idx] = true">✓ I had it</button>
-                        <button class="mm-pill subtle @(marks.TryGetValue(idx, out var m) && !m ? "on" : "")" @onclick="() => marks[idx] = false">✗ Missed it</button>
+                    var idx = i;
+                    var q = items[i];
+                    <div class="mm-quiz-item @(revealed.Contains(idx) ? "open" : "")">
+                        <div class="q"><span class="n">@(idx + 1)</span>@q.Q</div>
+                        @if (revealed.Contains(idx))
+                        {
+                            <div class="a">@q.A</div>
+                            <div class="mm-row">
+                                <button class="mm-pill @(marks.GetValueOrDefault(idx) ? "on" : "")" @onclick="() => marks[idx] = true">✓ I had it</button>
+                                <button class="mm-pill subtle @(marks.TryGetValue(idx, out var mk) && !mk ? "on" : "")" @onclick="() => marks[idx] = false">✗ Missed it</button>
+                            </div>
+                        }
+                        else
+                        {
+                            <button class="mm-link-btn" @onclick="() => revealed.Add(idx)">Think, then reveal →</button>
+                        }
                     </div>
                 }
-                else
-                {
-                    <button class="mm-link-btn" @onclick="() => revealed.Add(idx)">Think, then reveal →</button>
-                }
-            </div>
+                break;
         }
+        @if (error is not null) { <div class="mm-status err">⚠ @error</div> }
     </section>
 }
 
 @code {
+    [CascadingParameter] public ChatContext Ctx { get; set; } = default!;
     [Parameter, EditorRequired] public Turn Turn { get; set; } = default!;
+
     private readonly HashSet<int> revealed = [];
     private readonly Dictionary<int, bool> marks = [];
-    private bool dismissed;
-    private string? lastQuiz;
+    private bool dismissed, listening, sawBusy, inputReady;
+    private string? lastQuiz, error, speechNote;
+    private string draft = "", dictationPrefix = "";
+    private int spokenCount;
+    private ElementReference input;
+    private DotNetObjectReference<QuizPanel>? self;
+    private SpeechSupport support = new(false, false);
+
+    public sealed record SpeechSupport(bool Tts, bool Stt);
+
+    private string FrameId => $"quiz-{Turn.Id:N}";
+
+    private static string StyleClass(QuizStyle s) => s switch
+    {
+        QuizStyle.MultipleChoice => "mc",
+        QuizStyle.ExplainBack => "explain",
+        _ => "cards",
+    };
+
+    private static string Title(QuizStyle s) => s switch
+    {
+        QuizStyle.MultipleChoice => "Multiple choice",
+        QuizStyle.ExplainBack => "Explain it back",
+        _ => "Check yourself",
+    };
+
+    protected override void OnInitialized() => spokenCount = QuizState.Read(Turn)?.Chat?.Count ?? 0;
 
     protected override void OnParametersSet()
     {
-        if (Turn.QuizJson != lastQuiz)
+        if (Turn.QuizJson == lastQuiz) return;
+        lastQuiz = Turn.QuizJson;
+        // A new message in the same conversation keeps the panel as it is; any other change is a new quiz.
+        var now = QuizState.Read(Turn);
+        var count = now?.Chat?.Count ?? 0;
+        var continued = now?.Style == QuizStyle.ExplainBack && lastStyle == QuizStyle.ExplainBack && count > lastCount;
+        lastStyle = now?.Style;
+        lastCount = count;
+        if (continued) return;
+        revealed.Clear();
+        marks.Clear();
+        dismissed = false;
+        error = null;
+    }
+
+    private QuizStyle? lastStyle;
+    private int lastCount;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
         {
-            lastQuiz = Turn.QuizJson;
-            revealed.Clear();
-            marks.Clear();
-            dismissed = false;
+            self = DotNetObjectReference.Create(this);
+            try { support = await JS.InvokeAsync<SpeechSupport>("mm.speechSupport"); } catch { /* prerender / disconnected */ }
+            StateHasChanged();
+            return;
         }
+
+        var state = QuizState.Read(Turn);
+        if (state is { Style: QuizStyle.ExplainBack } && !inputReady)
+        {
+            inputReady = true;
+            try { await JS.InvokeVoidAsync("mm.submitOnEnter", input); } catch { }
+        }
+        if (state is not { Style: QuizStyle.ExplainBack }) inputReady = false;
+
+        // A reply that arrived while we were waiting for it (not old messages on page load): speak it / listen.
+        var busy = Ctx.Engine.IsQuizzing(Turn);
+        if (busy) { sawBusy = true; return; }
+        var chat = state?.Chat;
+        var count = chat?.Count ?? 0;
+        if (sawBusy && count > spokenCount && chat![^1].IsTutor) await OnTutorMessage(chat[^1].Text);
+        spokenCount = count;
+        sawBusy = false;
+    }
+
+    private async Task OnTutorMessage(string text)
+    {
+        var s = Settings.Current;
+        if (s.QuizSpeak && support.Tts) await JS.InvokeVoidAsync("mm.speak", text, s.QuizVoice, self);
+        else if (s.QuizHandsFree) await StartListening();
+    }
+
+    private async Task Speak(string text)
+    {
+        await StopListening();
+        await JS.InvokeVoidAsync("mm.speak", text, Settings.Current.QuizVoice, null);
+    }
+
+    private async Task StopSpeaking()
+    {
+        try { await JS.InvokeVoidAsync("mm.stopSpeaking"); } catch { }
+    }
+
+    /// <summary>The tutor finished speaking: in hands-free mode, listen for the answer.</summary>
+    [JSInvokable]
+    public Task OnSpoken() => InvokeAsync(async () =>
+    {
+        if (Settings.Current.QuizHandsFree && !Ctx.Engine.IsQuizzing(Turn)) await StartListening();
+    });
+
+    private async Task ToggleMic()
+    {
+        if (listening) await StopListening();
+        else await StartListening();
+    }
+
+    private async Task StartListening()
+    {
+        if (listening || !support.Stt) return;
+        speechNote = null;
+        dictationPrefix = draft.Trim();
+        listening = await JS.InvokeAsync<bool>("mm.listen", self);
+        StateHasChanged();
+    }
+
+    private async Task StopListening()
+    {
+        if (!listening) return;
+        try { await JS.InvokeVoidAsync("mm.stopListening"); } catch { }
+    }
+
+    [JSInvokable]
+    public Task OnSpeech(string text) => InvokeAsync(() =>
+    {
+        draft = (dictationPrefix + " " + text).Trim();
+        StateHasChanged();
+    });
+
+    [JSInvokable]
+    public Task OnSpeechEnd(string text) => InvokeAsync(async () =>
+    {
+        listening = false;
+        if (text.Length > 0) draft = (dictationPrefix + " " + text).Trim();
+        StateHasChanged();
+        if (Settings.Current.QuizHandsFree && text.Length > 0) await Send();
+    });
+
+    [JSInvokable]
+    public Task OnSpeechError(string code) => InvokeAsync(() =>
+    {
+        speechNote = code switch
+        {
+            "not-allowed" or "service-not-allowed" => "Microphone access is blocked for this page — allow it from the address bar's site settings.",
+            "no-speech" => "Didn't hear anything — click 🎙 to try again.",
+            "network" => "Speech recognition needs the internet (the browser sends audio to its speech service).",
+            "aborted" => null,
+            _ => $"Speech recognition stopped ({code}).",
+        };
+        StateHasChanged();
+    });
+
+    private async Task Send()
+    {
+        if (Ctx.Engine.IsQuizzing(Turn) || string.IsNullOrWhiteSpace(draft)) return;
+        await StopListening();
+        await StopSpeaking();
+        var text = draft;
+        draft = dictationPrefix = "";
+        error = await Ctx.Engine.QuizReplyAsync(Ctx.Graph, Turn, text);
+    }
+
+    private void SetSpeak(bool on)
+    {
+        Settings.Update(x => x.QuizSpeak = on);
+        if (!on) _ = StopSpeaking();
+    }
+
+    private async Task SetHandsFree(bool on)
+    {
+        Settings.Update(x => x.QuizHandsFree = on);
+        if (on && QuizState.Read(Turn)?.Chat is { Count: > 0 } chat && chat[^1].IsTutor && !Ctx.Engine.IsQuizzing(Turn)) await StartListening();
+        if (!on) await StopListening();
+    }
+
+    private async Task Hide()
+    {
+        dismissed = true;
+        await StopListening();
+        await StopSpeaking();
+    }
+
+    public void Dispose()
+    {
+        if (listening) _ = JS.InvokeVoidAsync("mm.stopListening").AsTask().ContinueWith(_ => { });
+        self?.Dispose();
     }
 }

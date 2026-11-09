@@ -1056,6 +1056,109 @@ window.mm = (() => {
     });
   }
 
+  // ------------------------------------------------------- speech (quizzes)
+  // The browser's own speech: synthesis for the tutor's voice, recognition for spoken answers. Recognition in
+  // Chrome/Edge is a cloud service (Google/Microsoft); local voices synthesise on this computer.
+
+  let recog = null, utterance = null;
+
+  function speechSupport() {
+    return { tts: "speechSynthesis" in window, stt: !!(window.SpeechRecognition || window.webkitSpeechRecognition) };
+  }
+
+  function voices() {
+    return ("speechSynthesis" in window ? speechSynthesis.getVoices() : [])
+      .map(v => ({ name: v.name, lang: v.lang, local: v.localService }))
+      .sort((a, b) => (b.local - a.local) || a.name.localeCompare(b.name));
+  }
+
+  function pickVoice(name) {
+    const all = speechSynthesis.getVoices();
+    if (name) { const v = all.find(x => x.name === name); if (v) return v; }
+    const lang = (navigator.language || "en-US").slice(0, 2).toLowerCase();
+    const mine = all.filter(v => (v.lang || "").toLowerCase().startsWith(lang) && v.localService);
+    return mine.find(v => /natural|neural/i.test(v.name)) ?? mine.find(v => v.default) ?? mine[0] ?? null;
+  }
+
+  // Reads text aloud; tells ref.OnSpoken() when it finishes (not when it's cut off by stopSpeaking).
+  function speak(text, voiceName, ref) {
+    if (!("speechSynthesis" in window)) { ref?.invokeMethodAsync("OnSpoken"); return; }
+    stopSpeaking();
+    const u = new SpeechSynthesisUtterance(text);
+    const v = pickVoice(voiceName);
+    if (v) { u.voice = v; u.lang = v.lang; }
+    u.rate = 1.05;
+    const done = () => {
+      if (u.mmDone) return;
+      u.mmDone = true;
+      if (utterance === u) utterance = null;
+      if (!u.mmCancelled) ref?.invokeMethodAsync("OnSpoken");
+    };
+    u.onend = done;
+    u.onerror = done;
+    utterance = u;
+    speechSynthesis.speak(u);
+  }
+
+  function stopSpeaking() {
+    if (utterance) utterance.mmCancelled = true;
+    utterance = null;
+    try { speechSynthesis.cancel(); } catch { }
+  }
+
+  // Dictation: streams the transcript so far to ref.OnSpeech(text), and finishes with ref.OnSpeechEnd(text) after
+  // a pause (2.5 s without new words), on stopListening(), or when the browser gives up.
+  function listen(ref) {
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!R) return false;
+    stopSpeaking();
+    stopListening();
+    const r = new R();
+    r.lang = navigator.language || "en-US";
+    r.continuous = true;
+    r.interimResults = true;
+    let finalText = "", heard = "", pause = null;
+    r.onresult = e => {
+      let fin = "", interim = "";
+      for (let i = 0; i < e.results.length; i++) {
+        if (e.results[i].isFinal) fin += e.results[i][0].transcript;
+        else interim += e.results[i][0].transcript;
+      }
+      finalText = fin;
+      heard = (fin + " " + interim).replace(/\s+/g, " ").trim();
+      ref.invokeMethodAsync("OnSpeech", heard);
+      clearTimeout(pause);
+      pause = setTimeout(() => { try { r.stop(); } catch { } }, 2500);
+    };
+    r.onerror = e => { if (e.error !== "aborted") ref.invokeMethodAsync("OnSpeechError", e.error || "error"); };
+    r.onend = () => {
+      clearTimeout(pause);
+      if (recog === r) recog = null;
+      ref.invokeMethodAsync("OnSpeechEnd", (heard || finalText).trim());
+    };
+    recog = r;
+    try { r.start(); } catch { recog = null; return false; }
+    return true;
+  }
+
+  function stopListening() {
+    const r = recog;
+    recog = null;
+    try { r?.stop(); } catch { }
+  }
+
+  // Enter submits the textarea's form; Shift+Enter keeps a new line.
+  function submitOnEnter(textarea) {
+    if (!textarea || textarea.mmEnter) return;
+    textarea.mmEnter = true;
+    textarea.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        textarea.form?.requestSubmit();
+      }
+    });
+  }
+
   // ------------------------------------------------------------ composer
 
   function initComposer(textarea, ref) {
@@ -1110,5 +1213,6 @@ window.mm = (() => {
   return {
     init, configure, refresh, setGlossary, toast, scrollToAnchor, scrollToId, download, copy, captureHotkey,
     prettyBinding, initComposer, setMentionOpen, stripMentionToken, setValue, getValue, forgetTrigger,
+    speechSupport, voices, speak, stopSpeaking, listen, stopListening, submitOnEnter,
   };
 })();

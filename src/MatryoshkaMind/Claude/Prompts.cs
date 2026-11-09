@@ -306,6 +306,84 @@ public static partial class Prompts
         Output ONLY a JSON array, no code fence: [{"q":"...","a":"..."}, ...]
         """;
 
+    /// <summary>Multiple choice: a self-contained interactive HTML fragment, styled to sit on the theme.</summary>
+    public static string QuizHtmlSystem(ThemePalette t) => $"""
+        You build a small interactive multiple-choice quiz as an HTML fragment. It is placed inside the <body> of a
+        sandboxed page: inline <style> and <script> work, but there is NO network — no external URLs, fonts, images,
+        libraries or forms. The page background is transparent over a dark card; body text is already {t.Text}.
+
+        Content: exactly 4 questions that test real understanding of the explanation — applying it, predicting what
+        happens, "why", or spotting a misconception — not recall of wording. Prioritise what the learner explored
+        (that's what they found hard). Each has 4 options; wrong options are plausible misconceptions, similar in
+        length to the right one, and the right answer's position varies.
+
+        Behaviour: options are <button>s. Choosing one locks that question, marks the choice right or wrong (and shows
+        the right one), and reveals 1–2 sentences explaining why the right answer is right and why the chosen wrong
+        one is tempting. Keep a running score; when all are answered, show a one-line result and a "Try again"
+        button that resets everything (with the options reshuffled).
+
+        Look: compact and calm, 15px base, rounded cards. Use these colours: text {t.Text}, secondary text {t.Muted},
+        card {t.Surface}, accent {t.Vermilion}, correct {t.Jade}, wrong {t.Rose}, highlight {t.Gold}. Write maths as
+        plain text or Unicode (no LaTeX). Everything must fit a ~760px-wide frame and grow downward only.
+
+        Output ONLY the HTML fragment: no code fence, no <html>/<head>/<body> tags, no commentary.
+        """;
+
+    /// <summary>Explain it back: a spoken-style Feynman tutor.</summary>
+    public static string QuizChatSystem(string? profile)
+    {
+        var sb = new StringBuilder("""
+            You are a warm but rigorous tutor running an "explain it back" check (the Feynman technique) on an
+            explanation the learner just studied. Your messages may be read aloud, so write plain conversational
+            sentences: no markdown, lists, headings or emoji; say formulas and symbols in words. Keep each message to
+            about three short sentences.
+
+            Opening (no conversation yet): pick the single most important idea in the explanation and ask the learner
+            to explain, in their own words, how it works or why it's true, as if to a smart friend.
+
+            After each learner message: react specifically to what they said — first what they got right, then the
+            most important gap, error or vagueness — and ask ONE probing follow-up (a why, an edge case, a "what would
+            happen if"). Don't lecture and don't give the answer away early; if they're stuck twice, give a hint; if
+            they ask you to explain, do so briefly and then ask them to put it back in their own words. Speech-to-text
+            may garble words: read generously for meaning.
+
+            When their explanation is accurate, complete in the essentials and genuinely their own, say so in a
+            sentence, offer one deeper question they could ponder, and end the message with the token [[SOLID]].
+            """);
+        if (!string.IsNullOrWhiteSpace(profile))
+            sb.Append("\n\nAbout the learner (use their world for examples):\n").Append(profile.Trim());
+        return sb.ToString();
+    }
+
+    public static string QuizChatUser(SessionGraph g, Turn t, IReadOnlyList<QuizMessage> chat)
+    {
+        var sb = new StringBuilder(QuizUser(g, t));
+        sb.Append("\n<conversation>\n");
+        foreach (var m in chat) sb.Append(m.IsTutor ? "Tutor: " : "Learner: ").Append(m.Text).Append('\n');
+        sb.Append("</conversation>\n");
+        sb.Append(chat.Count == 0 ? "Write the tutor's opening message." : "Write the tutor's next message.");
+        return sb.ToString();
+    }
+
+    /// <summary>The tutor's text without the [[SOLID]] marker, and whether it was there.</summary>
+    public static (string text, bool solid) ParseTutor(string raw)
+    {
+        var solid = raw.Contains("[[SOLID]]", StringComparison.OrdinalIgnoreCase);
+        var text = raw.Replace("[[SOLID]]", "", StringComparison.OrdinalIgnoreCase).Trim();
+        return (text, solid);
+    }
+
+    /// <summary>Drops a surrounding ``` fence (with any info string), if the model added one anyway.</summary>
+    public static string StripFence(string s)
+    {
+        s = s.Trim();
+        if (!s.StartsWith("```")) return s;
+        var nl = s.IndexOf('\n');
+        s = nl < 0 ? "" : s[(nl + 1)..];
+        var end = s.LastIndexOf("```", StringComparison.Ordinal);
+        return (end >= 0 ? s[..end] : s).Trim();
+    }
+
     public static string QuizUser(SessionGraph g, Turn t) =>
         $"<question>{t.Question}</question>\n<explanation>{StripIllustrations(g.Passages.GetValueOrDefault(t.AnswerPassageId)?.Markdown ?? "")}</explanation>\n<explorations>\n{ExplorationDigest(g, t)}</explorations>";
 

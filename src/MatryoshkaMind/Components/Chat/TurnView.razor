@@ -1,6 +1,7 @@
 @using System.Text.Json
 @inject IJSRuntime JS
 @inject ExportService Export
+@inject SettingsService SettingsSvc
 @{
     var answer = Ctx.Graph.Passages.GetValueOrDefault(Turn.AnswerPassageId);
     var refold = Turn.RefoldPassageId is Guid r ? Ctx.Graph.Passages.GetValueOrDefault(r) : null;
@@ -66,9 +67,14 @@
                 <button class="mm-pill" title="Rewrite the answer so it weaves in everything you unpacked" @onclick="Refold" disabled="@(all.Count == 0)">
                     <span class="g">⟲</span>@(refold is null ? "Re-fold" : "Re-fold again")
                 </button>
-                <button class="mm-pill" title="Three quick questions to check understanding" @onclick="Quiz" disabled="@Ctx.Engine.IsQuizzing(Turn)">
-                    <span class="g">?</span>Quiz me @if (Ctx.Engine.IsQuizzing(Turn)) { <span class="mm-spin"></span> }
-                </button>
+                <span class="mm-pill-group mm-quiz-pick">
+                    <button class="mm-pill" title="Check your understanding: @QuizState.Label(Ctx.Settings().QuizStyle)" @onclick="Quiz" disabled="@Ctx.Engine.IsQuizzing(Turn)">
+                        <span class="g">?</span>Quiz me @if (Ctx.Engine.IsQuizzing(Turn)) { <span class="mm-spin"></span> }
+                    </button>
+                    <select class="mm-pill-select" title="Quiz style" value="@Ctx.Settings().QuizStyle" @onchange="SetQuizStyle">
+                        @foreach (var st in Enum.GetValues<QuizStyle>()) { <option value="@st">@QuizState.Label(st)</option> }
+                    </select>
+                </span>
                 <span class="mm-pill-group">
                     <button class="mm-pill" title="Download as Markdown study notes" @onclick="Download"><span class="g">⇣</span>Export</button>
                     <button class="mm-pill" title="Save these notes into your library's MatryoshkaMind folder" @onclick="SaveToLibrary"><span class="g">▥</span>Save to library</button>
@@ -119,7 +125,12 @@
     private async Task Quiz()
     {
         quizError = null;
-        quizError = await Ctx.Engine.QuizAsync(Ctx.Graph, Turn);
+        quizError = await Ctx.Engine.QuizAsync(Ctx.Graph, Turn, Ctx.Settings().QuizStyle);
+    }
+
+    private void SetQuizStyle(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<QuizStyle>(e.Value?.ToString(), out var st)) SettingsSvc.Update(s => s.QuizStyle = st);
     }
 
     private async Task Regenerate()

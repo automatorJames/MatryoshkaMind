@@ -28,6 +28,16 @@ public sealed class AppSettings
     /// <summary>One-step: hold mode keys while releasing the drag. Two-step: release first, then toggle modes and press Enter.</summary>
     public HighlightFlow HighlightFlow { get; set; } = HighlightFlow.OneStep;
 
+    // ---- quizzes ------------------------------------------------------------
+    /// <summary>The style "Quiz me" starts (the last one picked next to the button).</summary>
+    public QuizStyle QuizStyle { get; set; } = QuizStyle.MultipleChoice;
+    /// <summary>Explain it back: read the tutor's messages aloud (browser speech synthesis).</summary>
+    public bool QuizSpeak { get; set; } = true;
+    /// <summary>Explain it back: listen after the tutor speaks and send when the learner pauses.</summary>
+    public bool QuizHandsFree { get; set; }
+    /// <summary>Speech-synthesis voice name; empty = automatic (a voice on this computer, in the browser's language).</summary>
+    public string QuizVoice { get; set; } = "";
+
     // ---- library ------------------------------------------------------------
     public List<string> LibraryDirectories { get; set; } = [];
     public List<string> FileExtensions { get; set; } = [".txt", ".md", ".docx", ".doc"];

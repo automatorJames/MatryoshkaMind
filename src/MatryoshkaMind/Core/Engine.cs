@@ -29,7 +29,6 @@ public sealed class HighlightRequest
 /// <param name="NewAnchor">True when this highlight created the card (so cancelling it removes the whole card).</param>
 public sealed record HighlightResult(Guid AnchorId, Guid PassageId, bool Started, bool NewAnchor);
 
-public sealed record QuizItem(string Q, string A);
 
 /// <summary>
 /// Orchestrates every model call. Root answers run with tools on the root model; each highlight
@@ -399,31 +398,86 @@ public sealed partial class Engine(
 
     public bool IsQuizzing(Turn t) => _jobs.ContainsKey(t.Id);
 
-    public async Task<string?> QuizAsync(SessionGraph g, Turn turn)
+    /// <summary>Starts a fresh quiz of the given style on this turn (replacing any earlier one). Returns an error, or null.</summary>
+    public Task<string?> QuizAsync(SessionGraph g, Turn turn, QuizStyle style) => QuizJobAsync(g, turn, async ct =>
+    {
+        var s = settings.Current;
+        switch (style)
+        {
+            case QuizStyle.MultipleChoice:
+            {
+                var r = await QuizCallAsync(g, Prompts.QuizHtmlSystem(s.Theme), Prompts.QuizUser(g, turn), ct);
+                if (r.IsError) return r.Error;
+                var html = Prompts.StripFence(r.Text);
+                if (!html.Contains('<')) return "The quiz came back in an unexpected format — try again.";
+                new QuizState { Style = style, Html = html }.WriteTo(turn);
+                return null;
+            }
+            case QuizStyle.ExplainBack:
+            {
+                var r = await QuizCallAsync(g, Prompts.QuizChatSystem(profile.Read()), Prompts.QuizChatUser(g, turn, []), ct);
+                if (r.IsError) return r.Error;
+                var (text, solid) = Prompts.ParseTutor(r.Text);
+                new QuizState { Style = style, Chat = [new QuizMessage("tutor", text)], Solid = solid }.WriteTo(turn);
+                return null;
+            }
+            default:
+            {
+                var r = await QuizCallAsync(g, Prompts.QuizSystem, Prompts.QuizUser(g, turn), ct);
+                if (r.IsError) return r.Error;
+                var json = JsonArray().Match(r.Text);
+                if (!json.Success) return "The quiz came back in an unexpected format — try again.";
+                var items = JsonSerializer.Deserialize<List<QuizItem>>(json.Value, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (items is not { Count: > 0 }) return "The quiz came back empty — try again.";
+                new QuizState { Style = QuizStyle.Flashcards, Cards = items }.WriteTo(turn);
+                return null;
+            }
+        }
+    });
+
+    /// <summary>Explain-it-back: the learner's next message, and the tutor's reply to it.</summary>
+    public Task<string?> QuizReplyAsync(SessionGraph g, Turn turn, string message) => QuizJobAsync(g, turn, async ct =>
+    {
+        message = message.Trim();
+        if (message.Length == 0) return null;
+        if (QuizState.Read(turn) is not { Style: QuizStyle.ExplainBack, Chat: { } chat } state) return "Start an explain-it-back quiz first.";
+        chat.Add(new QuizMessage("you", message));
+        state.WriteTo(turn);
+        g.Notify(); // show their message straight away
+        var r = await QuizCallAsync(g, Prompts.QuizChatSystem(profile.Read()), Prompts.QuizChatUser(g, turn, chat), ct);
+        if (r.IsError) return r.Error;
+        var (text, solid) = Prompts.ParseTutor(r.Text);
+        chat.Add(new QuizMessage("tutor", text));
+        state.Solid |= solid;
+        state.WriteTo(turn);
+        return null;
+    });
+
+    private async Task<ClaudeRunResult> QuizCallAsync(SessionGraph g, string system, string prompt, CancellationToken ct)
+    {
+        var r = await cli.RunAsync(new ClaudeRequest
+        {
+            Purpose = "quiz",
+            Model = settings.Current.ExpansionModel,
+            Effort = settings.Current.ExpansionEffort,
+            SystemPrompt = system,
+            Prompt = prompt,
+        }, null, ct);
+        lock (g.Sync) AddUsage(g, r, countInRound: true);
+        return r;
+    }
+
+    private async Task<string?> QuizJobAsync(SessionGraph g, Turn turn, Func<CancellationToken, Task<string?>> work)
     {
         var cts = new CancellationTokenSource();
         if (!_jobs.TryAdd(turn.Id, cts)) return null;
         g.Notify();
         try
         {
-            var r = await cli.RunAsync(new ClaudeRequest
-            {
-                Purpose = "quiz",
-                Model = settings.Current.ExpansionModel,
-                Effort = settings.Current.ExpansionEffort,
-                SystemPrompt = Prompts.QuizSystem,
-                Prompt = Prompts.QuizUser(g, turn),
-            }, null, cts.Token);
-            lock (g.Sync) AddUsage(g, r, countInRound: true);
-            if (r.IsError) return r.Error;
-            var json = JsonArray().Match(r.Text);
-            if (!json.Success) return "The quiz came back in an unexpected format — try again.";
-            var items = JsonSerializer.Deserialize<List<QuizItem>>(json.Value, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-            if (items is not { Count: > 0 }) return "The quiz came back empty — try again.";
-            turn.QuizJson = JsonSerializer.Serialize(items);
+            var error = await work(cts.Token);
             await store.SaveAsync(turn);
             await store.SaveAsync(g.Session);
-            return null;
+            return error;
         }
         catch (OperationCanceledException) { return null; }
         catch (Exception ex) { return ex.Message; }
@@ -434,8 +488,8 @@ public sealed partial class Engine(
         }
     }
 
-    public static List<QuizItem> ReadQuiz(Turn t) =>
-        t.QuizJson is { } j ? JsonSerializer.Deserialize<List<QuizItem>>(j) ?? [] : [];
+    /// <summary>The turn's flashcards, if its quiz is (or was stored as) flashcards. Used by export.</summary>
+    public static List<QuizItem> ReadQuiz(Turn t) => QuizState.Read(t)?.Cards ?? [];
 
     // ================================================================ tree editing
 
