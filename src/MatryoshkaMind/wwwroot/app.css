@@ -1070,6 +1070,8 @@ a.mm-doc:hover { background: color-mix(in srgb, var(--teal) 20%, transparent); }
 .mm-pattern:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
 .mm-pattern.on { border-color: var(--gold); box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 25%, transparent); }
 .mm-pattern.on span { color: var(--text); }
+.mm-patterns.off .mm-pattern { opacity: .55; }
+.mm-patterns.off .mm-pattern:hover { opacity: 1; }
 
 /* "Got it" petal burst */
 .mm-petal {

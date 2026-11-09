@@ -145,15 +145,15 @@
                 </label>
             }
         </div>
-        @if (S.Theme.Pattern)
+        @* Always shown: picking a swatch also switches the pattern on. *@
         {
-            <div class="mm-patterns">
+            <div class="mm-patterns @(S.Theme.Pattern ? "" : "off")">
                 @foreach (var p in BackgroundPatterns.All)
                 {
-                    var on = S.Theme.PatternStyle == p.Id;
+                    var on = S.Theme.Pattern && S.Theme.PatternStyle == p.Id;
                     <button class="mm-pattern @(on ? "on" : "")" title="@p.Name" aria-pressed="@(on ? "true" : "false")"
                             style="background-image: url('@S.Theme.PatternUri(p.Id, 0.4)'); background-color: @S.Theme.Bg"
-                            @onclick="() => EditTheme(t => t.PatternStyle = p.Id)">
+                            @onclick="() => EditTheme(t => { t.PatternStyle = p.Id; t.Pattern = true; })">
                         <span>@p.Name</span>
                     </button>
                 }
