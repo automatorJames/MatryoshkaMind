@@ -125,7 +125,7 @@
 
         <div class="mm-row">
             <label class="mm-range">Film grain
-                <input type="range" min="0" max="0.12" step="0.005" value="@S.Theme.Grain.ToString(System.Globalization.CultureInfo.InvariantCulture)" @oninput="SetGrain" />
+                <input type="range" min="0" max="0.15" step="0.005" value="@S.Theme.Grain.ToString(System.Globalization.CultureInfo.InvariantCulture)" @oninput="SetGrain" />
             </label>
             <label class="mm-check">
                 <input type="checkbox" checked="@S.Theme.Pattern" @onchange="e => EditTheme(t => t.Pattern = (bool)e.Value!)" />

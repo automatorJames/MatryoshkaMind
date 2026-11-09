@@ -66,17 +66,30 @@ body {
     overflow: hidden;
 }
 
-/* film grain — a little analog warmth over the lacquer */
+/* Film grain: opaque grey fractal noise, contrast-stretched around mid-grey so the overlay blend adds grain
+   without lifting the blacks, re-jittered ~12 times a second like projected film (still if reduced motion). */
 body::after {
     content: "";
     position: fixed;
-    inset: 0;
+    inset: -200px;
     pointer-events: none;
     z-index: 999;
-    opacity: var(--grain);
+    opacity: calc(var(--grain) * 4);
     mix-blend-mode: overlay;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n' x='0' y='0' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='linear' slope='2.6' intercept='-.8'/%3E%3CfeFuncG type='linear' slope='2.6' intercept='-.8'/%3E%3CfeFuncB type='linear' slope='2.6' intercept='-.8'/%3E%3CfeFuncA type='table' tableValues='1 1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url%28%23n%29'/%3E%3C/svg%3E");
+    animation: mm-grain .64s steps(1) infinite;
 }
+@keyframes mm-grain {
+    0%    { transform: translate(0, 0); }
+    12.5% { transform: translate(-63px, 41px); }
+    25%   { transform: translate(37px, -88px); }
+    37.5% { transform: translate(-112px, -19px); }
+    50%   { transform: translate(84px, 106px); }
+    62.5% { transform: translate(-27px, -131px); }
+    75%   { transform: translate(129px, 58px); }
+    87.5% { transform: translate(-96px, 92px); }
+}
+@media (prefers-reduced-motion: reduce) { body::after { animation: none; } }
 
 ::selection { background: color-mix(in srgb, var(--gold) 32%, transparent); color: #fff; }
 

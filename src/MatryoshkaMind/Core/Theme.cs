@@ -23,7 +23,7 @@ public sealed partial class ThemePalette
     public string Rose { get; set; } = "#e86fa0";
     public string Cobalt { get; set; } = "#6f9bff";
     public string Jade { get; set; } = "#7fd18b";
-    /// <summary>Film-grain overlay opacity, 0–0.15.</summary>
+    /// <summary>Film-grain strength, 0–0.15 (the overlay is drawn at 4× this opacity).</summary>
     public double Grain { get; set; } = 0.045;
     /// <summary>Faint folk-flower pattern on the background.</summary>
     public bool Pattern { get; set; } = true;
