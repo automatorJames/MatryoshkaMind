@@ -956,6 +956,8 @@ a.mm-doc:hover { background: color-mix(in srgb, var(--teal) 20%, transparent); }
 .mm-tip-table tr.press td { background: color-mix(in srgb, var(--gold) 32%, transparent); }
 .mm-tip-table tr.press .n, .mm-tip-table tr.sel .n { color: #fff; }
 .mm-tip-table tr.press .d, .mm-tip-table tr.sel .d { color: var(--text); }
+.mm-tip-table tr.ask td { border-top: 1px dashed var(--line2); }
+.mm-tip-table tr.ask:first-child td { border-top: 0; }
 .mm-tip-foot { margin: 6px 8px 2px; color: var(--faint); font-size: .7rem; letter-spacing: .06em; }
 .mm-tip-foot b { color: var(--text); letter-spacing: 0; }
 .mm-tip-foot kbd { font-size: .6rem; padding: .06rem .28rem; letter-spacing: 0; }

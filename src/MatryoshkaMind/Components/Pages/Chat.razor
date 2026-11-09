@@ -210,7 +210,7 @@
 
     /// <summary>Mode id → key chord, for enabled modes with a binding.</summary>
     private Dictionary<string, string> HotkeyMap() =>
-        Settings.Current.Modes.Where(m => m.Enabled && m.Hotkey.Length > 0).ToDictionary(m => m.Id, m => m.Hotkey);
+        Settings.Current.Modes.Where(m => m.Enabled && !m.IsAsk && m.Hotkey.Length > 0).ToDictionary(m => m.Id, m => m.Hotkey);
 
     private Dictionary<string, object> ModeInfo() =>
         Settings.Current.Modes.Where(m => m.Enabled).ToDictionary(m => m.Id, m => (object)new

@@ -24,6 +24,7 @@ window.mm = (() => {
   let refreshQueued = false;
   let mentionOpen = false;
   let dragCancelled = false;     // Esc / right-click during a drag
+  let askArmed = false;          // one-step: Esc during a drag switched it to "ask your own question"
   let suppressContext = false;   // swallow the context menu after a right-click cancel
   let askBox = null;             // the "Ask anything" popup, when open
   let pendingNav = null;         // a navigation letter that's also a mode key: acted on at release (see keydown)
@@ -259,6 +260,7 @@ window.mm = (() => {
     tip.addEventListener("mousedown", e => {
       if (!menu) return;
       e.preventDefault();
+      if (e.target.closest?.("tr[data-ask]")) { menuAsk(); return; }
       const row = e.target.closest?.("tr[data-mode]");
       if (row) { toggleMenuMode(row.dataset.mode); renderMenu(); }
     });
@@ -282,7 +284,15 @@ window.mm = (() => {
         + `<td class="n">${esc(modeLabel(m))}</td>`
         + `<td class="d">${esc(modeInfo[m]?.desc ?? "")}</td></tr>`;
     }).join("");
-    return rows ? `<table class="mm-tip-table">${rows}</table>` : "";
+    return rows || canAsk() ? `<table class="mm-tip-table">${rows}${askRow(false)}</table>` : "";
+  }
+
+  // Ask isn't a key-bound mode: Esc while highlighting switches to typing your own question, in both flows.
+  function askRow(lit) {
+    if (!canAsk()) return "";
+    const a = modeInfo.ask;
+    return `<tr data-ask="1" class="ask ${lit ? "press" : ""}"><td class="k"><kbd>Esc</kbd></td>`
+      + `<td class="g">${esc(a.glyph ?? "?")}</td><td class="n">${esc(a.label ?? "Ask")}</td><td class="d">${esc(a.desc ?? "")}</td></tr>`;
   }
 
   // Beside the cursor, flipped/clamped so the whole (possibly tall) table stays on screen.
@@ -302,6 +312,14 @@ window.mm = (() => {
     if (twoStep) return;
     const sel = window.getSelection();
     const hasSel = sel && !sel.isCollapsed;
+    if (askArmed) {
+      const t = ensureTip();
+      t.classList.remove("menu");
+      t.innerHTML = `<table class="mm-tip-table">${askRow(true)}</table>`
+        + `<div class="mm-tip-foot">release, then type your question · <kbd>Esc</kbd> cancel</div>`;
+      placeTip(t, x, y);
+      return;
+    }
     const keys = heldKeys(ev);
     const modes = modesFor(keys);
     if (!hasSel && modes.length === 0) { hideTip(); return; }
@@ -333,7 +351,7 @@ window.mm = (() => {
     t.classList.add("menu");
     const on = Object.keys(hotkeys).filter(m => menu.selected.has(m));
     const what = on.length ? `<b>${esc(on.map(modeLabel).join(" + "))}</b>` : "explain simply";
-    const escape = canAsk() ? "<kbd>Esc</kbd> ask instead · <kbd>Esc</kbd><kbd>Esc</kbd> cancel" : "<kbd>Esc</kbd> cancel";
+    const escape = canAsk() ? "<kbd>Esc</kbd> ask your own · <kbd>Esc</kbd><kbd>Esc</kbd> cancel" : "<kbd>Esc</kbd> cancel";
     t.innerHTML = modeTable(menu.chord, menu.selected)
       + `<div class="mm-tip-foot">${what} · <kbd>Enter</kbd> unpack · ${escape}</div>`;
     placeTip(t, menu.x, menu.y);
@@ -353,14 +371,16 @@ window.mm = (() => {
     if (!keepPreview) paintPreview(null);
   }
 
+  // Drop the menu and any toggled modes, and ask your own question about the phrase instead.
+  function menuAsk() {
+    const { info, x, y } = menu;
+    closeMenu(true);
+    openAsk(info, x, y);
+  }
+
   async function submitMenu() {
-    const { info, selected, x, y } = menu;
+    const { info, selected } = menu;
     const modes = Object.keys(hotkeys).filter(m => selected.has(m));
-    if (modes.includes("ask")) {
-      closeMenu(true);
-      openAsk(info, modes.filter(m => m !== "ask"), x, y);
-      return;
-    }
     closeMenu(false);
     await sendHighlight(info, modes, null);
   }
@@ -369,10 +389,9 @@ window.mm = (() => {
     const name = keyName(e);
     if (e.key === "Escape") {
       e.preventDefault();
-      // First Esc: drop the menu and any toggled modes, and just ask a question about the phrase (a second Esc,
-      // in the Ask box, cancels). If Ask is disabled, Esc cancels straight away.
-      const { info, x, y } = menu;
-      if (canAsk()) { closeMenu(true); openAsk(info, [], x, y); }
+      // First Esc: ask your own question instead (a second Esc, in the Ask box, cancels).
+      // If Ask is disabled, Esc cancels straight away.
+      if (canAsk()) menuAsk();
       else { closeMenu(false); toast("Highlight cancelled"); }
       return;
     }
@@ -613,7 +632,12 @@ window.mm = (() => {
       if (menu) { menuKeyDown(e); return; }
       if (askBox) return; // the popup's own handlers deal with keys
       if (e.key === "Escape" && downInPassage && !dragCancelled && !window.getSelection()?.isCollapsed) {
-        cancelDrag(); e.preventDefault(); e.stopPropagation(); return;
+        e.preventDefault(); e.stopPropagation();
+        // One-step: the first Esc switches this highlight to asking your own question; the second cancels it.
+        // (Two-step shows nothing during the drag, so Esc just cancels; its Ask is on the menu after release.)
+        if (!twoStep && !askArmed && canAsk()) { askArmed = true; showModeTip(lastMouse.x, lastMouse.y); }
+        else cancelDrag();
+        return;
       }
       if (downInPassage && !dragCancelled) showModeTip(lastMouse.x, lastMouse.y);
       // Stop a lone Alt from focusing the browser menu when Alt is used as a highlight key.
@@ -642,7 +666,7 @@ window.mm = (() => {
     window.addEventListener("keyup", e => {
       held.delete(keyName(e));
       if (menu) { menuKeyUp(e); return; }
-      if (askBox) { unlockAskWhenReleased(); return; }
+      if (askBox) { unlockAskWhenTypingKeysUp(); return; }
       if (pendingNav && pendingNav.name === keyName(e)) {
         const nav = pendingNav;
         pendingNav = null;
@@ -670,6 +694,7 @@ window.mm = (() => {
       }
       if (e.button !== 0) return;
       dragCancelled = false;
+      askArmed = false;
       const body = e.target.closest?.("[data-block]");
       downInPassage = body ? body.closest("[data-passage]") : null;
       if (downInPassage) pendingNav = null; // the held letter is choosing a mode, not navigating
@@ -705,6 +730,8 @@ window.mm = (() => {
       endDragVisuals();
       const started = downInPassage;
       downInPassage = null;
+      const asking = askArmed;
+      askArmed = false;
       if (dragCancelled) {
         dragCancelled = false;
         window.getSelection()?.removeAllRanges();
@@ -726,12 +753,12 @@ window.mm = (() => {
       if (!d) { paintPreview(null); return; }
       sel.removeAllRanges();
       if (twoStep) { openMenu(d, e.clientX, e.clientY); return; }
-      const modes = activeModes(e);
-      if (modes.includes("ask")) {
+      if (asking) {
         paintPreview(d.range); // keep the phrase lit while the user types
-        openAsk(d.info, modes.filter(m => m !== "ask"), e.clientX, e.clientY);
+        openAsk(d.info, e.clientX, e.clientY);
         return;
       }
+      const modes = activeModes(e);
       paintPreview(null);
       await sendHighlight(d.info, modes, null);
     });
@@ -781,12 +808,11 @@ window.mm = (() => {
     } catch (err) { console.error(err); }
   }
 
-  function openAsk(info, otherModes, x, y) {
+  function openAsk(info, x, y) {
     closeAsk(false);
     const box = document.createElement("div");
     box.className = "mm-askpop";
-    const extra = otherModes.length ? ` · <span class="m">${otherModes.map(m => modeInfo[m]?.label ?? m).join(" + ")}</span>` : "";
-    box.innerHTML = `<div class="k">Ask about <b></b>${extra}</div>
+    box.innerHTML = `<div class="k">Ask about <b></b></div>
       <input type="text" placeholder="Your question…" maxlength="500" />
       <div class="h"><kbd>Enter</kbd> ask <kbd>Esc</kbd> cancel</div>`;
     const phrase = info.text.length > 60 ? info.text.slice(0, 60) + "…" : info.text;
@@ -796,7 +822,7 @@ window.mm = (() => {
     box.style.left = Math.max(8, Math.min(x - 30, window.innerWidth - w - 12)) + "px";
     box.style.top = Math.min(y + 18, window.innerHeight - 130) + "px";
     const input = box.querySelector("input");
-    // If the Ask key is a letter, it's still held: ignore typing until it's released (no "qqqq").
+    // A letter still held from the highlight (a mode key) mustn't type into the box: wait until it's released.
     input.readOnly = true;
     input.addEventListener("keydown", async ev => {
       if (ev.key === "Escape") { ev.preventDefault(); closeAsk(true); return; }
@@ -805,19 +831,17 @@ window.mm = (() => {
         const q = input.value.trim();
         if (!q || input.readOnly) return;
         closeAsk(false);
-        await sendHighlight(info, otherModes, q);
+        await sendHighlight(info, [], q);
       }
     });
     askBox = box;
     input.focus();
-    unlockAskWhenReleased();
+    unlockAskWhenTypingKeysUp();
   }
 
-  function unlockAskWhenReleased() {
+  function unlockAskWhenTypingKeysUp() {
     if (!askBox) return;
-    // Unlock once the Ask chord's keys are up (other stray keys don't matter).
-    const askKeys = (hotkeys.ask || "").split("+").filter(Boolean);
-    if (askKeys.some(k => held.has(k))) return;
+    if ([...held].some(k => !MODIFIERS[k])) return;
     const input = askBox.querySelector("input");
     if (input.readOnly) { input.readOnly = false; input.value = ""; input.focus(); }
   }
@@ -827,7 +851,7 @@ window.mm = (() => {
     askBox.remove();
     askBox = null;
     paintPreview(null);
-    if (announce) toast("Question cancelled");
+    if (announce) toast("Highlight cancelled");
   }
 
   async function cancelRecent(copy) {

@@ -150,6 +150,12 @@ public sealed class SettingsService
             s.Hotkeys = null;
             changed = true;
         }
+        // Ask has no key of its own (it's Esc while highlighting).
+        if (s.Modes.FirstOrDefault(m => m.IsAsk) is { Hotkey.Length: > 0 } ask)
+        {
+            ask.Hotkey = "";
+            changed = true;
+        }
         // Enter is reserved (it sends a two-step highlight).
         foreach (var mode in s.Modes.Where(m => GuidanceModes.UsesReservedKey(m.Hotkey)))
         {

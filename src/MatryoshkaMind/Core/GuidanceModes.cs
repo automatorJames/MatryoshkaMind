@@ -20,7 +20,7 @@ public sealed class GuidanceMode
     public string Description { get; set; } = "";
     /// <summary>The instruction text sent to the unpacker when this mode is active.</summary>
     public string Guidance { get; set; } = "";
-    /// <summary>Key chord held while releasing a highlight, e.g. "Shift", "Control+Shift", "KeyE"; empty = unbound.</summary>
+    /// <summary>Key chord that picks this mode (never set for Ask, which is Esc while highlighting), e.g. "Shift", "Control+Shift", "KeyE"; empty = unbound.</summary>
     public string Hotkey { get; set; } = "";
     /// <summary>Whether a short phrase unpacked in this mode is added to the personal glossary.</summary>
     public bool AddToGlossary { get; set; } = true;
@@ -142,7 +142,7 @@ public static class GuidanceModes
         },
         new()
         {
-            Id = AskId, Name = "Ask", Glyph = "?", Hotkey = "KeyQ", AddToGlossary = false,
+            Id = AskId, Name = "Ask", Glyph = "?", AddToGlossary = false,
             Description = "Ask anything — type your own question about it",
             Guidance = "",
         },

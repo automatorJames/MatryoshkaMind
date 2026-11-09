@@ -125,6 +125,17 @@ public class GuidanceModeTests
     }
 
     [Fact]
+    public void Ask_has_no_key()
+    {
+        Assert.Equal("", GuidanceModes.Default(GuidanceModes.AskId)!.Hotkey);
+        var s = new AppSettings();
+        s.Modes.Single(m => m.IsAsk).Hotkey = "KeyQ";                     // saved by an older version
+        Assert.True(SettingsService.MigrateModes(s));
+        Assert.Equal("", s.Modes.Single(m => m.IsAsk).Hotkey);
+        Assert.False(SettingsService.MigrateModes(s));
+    }
+
+    [Fact]
     public void Tab_labels_come_from_the_snapshot()
     {
         Assert.Equal("Explain", new Passage().TabLabel);

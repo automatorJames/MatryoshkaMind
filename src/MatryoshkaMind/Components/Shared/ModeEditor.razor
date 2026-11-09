@@ -28,7 +28,11 @@
                     <small>@(string.IsNullOrWhiteSpace(m.Description) ? "(no description)" : m.Description)</small>
                 </button>
                 <span class="keys">
-                    @if (capturing == m.Id)
+                    @if (m.IsAsk)
+                    {
+                        <kbd>Esc</kbd><small class="mm-hint">while highlighting</small>
+                    }
+                    else if (capturing == m.Id)
                     {
                         <span class="mm-capture">press keys… (Esc cancels)</span>
                     }
@@ -44,8 +48,11 @@
                     @if (reservedFor == m.Id) { <span class="mm-warn">Enter is reserved — it sends a two-step highlight</span> }
                 </span>
                 <span class="mm-mode-actions">
-                    <button class="mm-btn small ghost" @onclick="() => Capture(m.Id)" disabled="@(capturing is not null)">Key</button>
-                    @if (m.Hotkey.Length > 0)
+                    @if (!m.IsAsk)
+                    {
+                        <button class="mm-btn small ghost" @onclick="() => Capture(m.Id)" disabled="@(capturing is not null)">Key</button>
+                    }
+                    @if (m.Hotkey.Length > 0 && !m.IsAsk)
                     {
                         <button class="mm-icon-btn" title="Unbind key" @onclick="() => Edit(m.Id, x => x.Hotkey = string.Empty)">⌫</button>
                     }
@@ -78,7 +85,7 @@
                     </div>
                     @if (m.IsAsk)
                     {
-                        <p class="mm-hint">“Ask” has no fixed guidance: releasing with its key opens a box for your own question about the phrase, which becomes the guidance. Hold other mode keys too to combine them (e.g. Ask + Picture).</p>
+                        <p class="mm-hint">“Ask” isn't a canned mode: instead of fixed guidance, your own question about the phrase becomes the guidance. It has no key — press Esc while highlighting (one-step: during the drag; two-step: on the menu) to type a question; Esc again cancels. Turn it off to make Esc cancel straight away.</p>
                     }
                     else
                     {

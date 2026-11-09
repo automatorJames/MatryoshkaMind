@@ -26,6 +26,10 @@
         {
             <a class="mm-key more" href="/settings"><span class="cap">+@(bound.Count - 7) more</span><span>@string.Join(" · ", bound.Skip(7).Select(m => m.Name))</span></a>
         }
+        @if (Settings.Current.Modes.FirstOrDefault(m => m.IsAsk) is { Enabled: true })
+        {
+            <div class="mm-key"><span class="cap">@(twoStep ? "drag, then Esc" : "drag + Esc")</span><span>Ask your own question about it</span></div>
+        }
         <div class="mm-key"><span class="cap">Esc</span><span>Oops — cancel the last unpack</span></div>
     </div>
 
