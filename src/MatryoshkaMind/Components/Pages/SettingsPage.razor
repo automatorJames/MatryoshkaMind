@@ -18,7 +18,7 @@
         <h2><span class="g">✺</span>Models</h2>
         <div class="mm-grid">
             <label>
-                <span>Root answers <small>the orchestrator; uses tools</small></span>
+                <span>Root answers <Help Text="The orchestrator: answers your questions and can use tools (your library, the web)" /></span>
                 <span class="mm-row">
                     <select value="@S.RootModel" @onchange="e => Set(s => s.RootModel = e.Value!.ToString()!)">
                         @foreach (var m in ModelCatalog.Models) { <option value="@m.Id">@m.Name — @m.Blurb</option> }
@@ -29,7 +29,7 @@
                 </span>
             </label>
             <label>
-                <span>Unpacking highlights <small>small parallel calls</small></span>
+                <span>Unpacking highlights <Help Text="Answers highlights and questions about them, as small calls that run in parallel" /></span>
                 <span class="mm-row">
                     <select value="@S.ExpansionModel" @onchange="e => Set(s => s.ExpansionModel = e.Value!.ToString()!)">
                         @foreach (var m in ModelCatalog.Models) { <option value="@m.Id">@m.Name — @m.Blurb</option> }
@@ -40,13 +40,13 @@
                 </span>
             </label>
             <label>
-                <span>Utility <small>titles, summaries, profile drafts</small></span>
+                <span>Utility <Help Text="Session titles, library summaries and profile drafts" /></span>
                 <select value="@S.UtilityModel" @onchange="e => Set(s => s.UtilityModel = e.Value!.ToString()!)">
                     @foreach (var m in ModelCatalog.Models) { <option value="@m.Id">@m.Name — @m.Blurb</option> }
                 </select>
             </label>
             <label>
-                <span>Parallel unpackers <small>max simultaneous expansions</small></span>
+                <span>Parallel unpackers <Help Text="The most unpacks that run at the same time; more wait their turn" /></span>
                 <input type="number" min="1" max="12" value="@S.MaxConcurrentExpansions" @onchange="e => Set(s => s.MaxConcurrentExpansions = Int(e, 4, 1, 12))" />
             </label>
             <label class="mm-check">
@@ -54,7 +54,7 @@
                 <span>Let root answers search the web</span>
             </label>
             <label>
-                <span>Claude Code executable <small>uses your subscription login</small></span>
+                <span>Claude Code executable <Help Text="The claude command (or a full path to it); it runs on your Claude subscription login" /></span>
                 <input value="@S.ClaudeExecutable" @onchange="SetExecutable" />
             </label>
         </div>
@@ -62,22 +62,22 @@
 
     <section class="mm-panel">
         <h2><span class="g">⌨</span>Highlight modes</h2>
-        <p class="mm-hint">Each mode is a piece of guidance for the unpacker, picked with its key (or chord — any key works, not just modifiers). Several modes combine; a chord wins over its parts (Ctrl+Shift beats Ctrl and Shift). Every enabled mode also appears in each card's ＋ menu. Edit the built-ins or add your own. Enter is reserved. To ask your own question instead, press Esc while highlighting; Esc again cancels.</p>
+        <p class="mm-hint">Each mode is a piece of guidance for the unpacker, picked with its key (or chord). Several modes combine; a chord wins over its parts. Every enabled mode also appears in each card's ＋ menu. Edit the built-ins or add your own.</p>
         <div class="mm-flow" role="radiogroup" aria-label="Highlight behaviour">
             <label class="mm-check">
                 <input type="radio" name="mm-flow" checked="@(S.HighlightFlow == HighlightFlow.OneStep)" @onchange="() => Set(s => s.HighlightFlow = HighlightFlow.OneStep)" />
-                <span><b>One-step</b> <small>hold mode keys while releasing the drag; the menu shows as you drag (Esc during the drag: ask your own question)</small></span>
+                <span><b>One-step</b> <Help Text="Hold mode keys while you release the drag; the mode list follows the cursor as you drag. Releasing with no keys explains simply. Press Esc during the drag to ask your own question instead (Esc again cancels)." /></span>
             </label>
             <label class="mm-check">
                 <input type="radio" name="mm-flow" checked="@(S.HighlightFlow == HighlightFlow.TwoStep)" @onchange="() => Set(s => s.HighlightFlow = HighlightFlow.TwoStep)" />
-                <span><b>Two-step</b> <small>release the drag first; a box opens for your own question (Enter asks; Enter on an empty box explains simply). Hold Ctrl to see every mode, tap mode keys (or click) to toggle them, and release Ctrl to unpack with them — or click a mode in the strip above the box. Esc cancels; Ctrl+C on an empty box copies the phrase. Ctrl+W, T and N belong to the browser, so modes on those keys are click-only here</small></span>
+                <span><b>Two-step</b> <Help Text="Release the drag first: a box opens for your own question (Enter asks; Enter on an empty box explains simply). Hold Ctrl to see every mode, tap mode keys or click to toggle them, and release Ctrl to unpack with them; or click a mode in the strip above the box. Esc cancels; Ctrl+C on an empty box copies the phrase." /></span>
             </label>
         </div>
         <ModeEditor />
         <div class="mm-row">
             <label class="mm-inline">Cancel window
                 <input type="number" min="2" max="30" value="@S.CancelWindowSeconds" @onchange="e => Set(s => s.CancelWindowSeconds = Int(e, 6, 2, 30))" /> s
-                <small>(Esc / Ctrl+C / the cancel chip undo an accidental unpack)</small>
+                <Help Text="How long Esc, Ctrl+C or the cancel chip can undo an accidental unpack" />
             </label>
         </div>
         <label class="mm-check">
@@ -129,7 +129,7 @@
             </label>
             <label class="mm-check">
                 <input type="checkbox" checked="@S.Theme.GrainMotion" @onchange="e => EditTheme(t => t.GrainMotion = (bool)e.Value!)" />
-                <span>Moving grain <small>(off: still texture)</small></span>
+                <span>Moving grain <Help Text="Off: the grain is a still texture" /></span>
             </label>
         </div>
 
@@ -177,7 +177,7 @@
         <p class="mm-hint">“Quiz me” under each answer checks your understanding in the style picked beside it: flashcards, an interactive multiple-choice page, or <i>explain it back</i> — you explain the idea in your own words (typed or spoken) and the tutor probes until it holds up.</p>
         <div class="mm-grid">
             <label>
-                <span>Tutor's voice <small>for reading explain-it-back aloud</small></span>
+                <span>Tutor's voice <Help Text="Used to read explain-it-back aloud" /></span>
                 <select value="@S.QuizVoice" @onchange="e => Set(s => s.QuizVoice = e.Value?.ToString() ?? string.Empty)">
                     <option value="">Automatic (a voice on this computer)</option>
                     @foreach (var v in voices)
@@ -192,7 +192,7 @@
             </label>
             <label class="mm-check">
                 <input type="checkbox" checked="@S.QuizHandsFree" @onchange="e => Set(s => s.QuizHandsFree = (bool)e.Value!)" />
-                <span>Hands-free <small>listen after the tutor speaks; send when you pause</small></span>
+                <span>Hands-free <Help Text="Listen after the tutor speaks, and send when you pause" /></span>
             </label>
         </div>
         <p class="mm-hint">Privacy: voices marked “online”, and speaking your answers (🎙), use the browser's speech services — Chrome sends the audio to Google, Edge to Microsoft, for transcription. Voices on this computer stay local.</p>
@@ -241,7 +241,7 @@
         </div>
 
         <div class="mm-field">
-            <span class="lbl">Exclusions <small>one wildcard pattern per line · matched against file and folder names, or whole relative paths if the pattern has a “/”</small></span>
+            <span class="lbl">Exclusions <Help Text="One wildcard pattern per line, matched against file and folder names — or against whole relative paths if the pattern has a “/”" /></span>
             <textarea rows="6" @bind="exclusions"></textarea>
             <div class="mm-row">
                 <button class="mm-btn small" @onclick="SaveExclusions" disabled="@(exclusions == string.Join("\n", S.ExclusionPatterns))">Save exclusions</button>
@@ -258,7 +258,7 @@
                 <input value="@S.NotesFolderName" @onchange="SetNotesFolder" />
             </label>
             <label>
-                <span>Ignore files modified before <small>blank = no cutoff</small></span>
+                <span>Ignore files modified before <Help Text="Leave blank for no cutoff" /></span>
                 <span class="mm-row tight">
                     <input type="date" class="grow" value="@(S.LibraryModifiedAfter?.ToString("yyyy-MM-dd"))" @onchange="SetCutoff" />
                     @if (S.LibraryModifiedAfter is not null)

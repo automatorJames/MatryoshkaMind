@@ -1,6 +1,7 @@
 @* Settings → Highlight modes: the guidance modes, built-in and custom, with their keys. *@
 @inject SettingsService Settings
 @inject IJSRuntime JS
+@implements IDisposable
 
 <div class="mm-modes">
     <div class="mm-mode fixed">
@@ -45,7 +46,8 @@
                         @foreach (var k in Composer.Pretty(m.Hotkey).Split(" + ")) { <kbd>@k</kbd> }
                     }
                     @if (dup is not null) { <span class="mm-warn">same as @dup</span> }
-                    @if (reservedFor == m.Id) { <span class="mm-warn">Enter is reserved — it sends a two-step highlight</span> }
+                    @if (rejected?.id == m.Id) { <span class="mm-warn">@rejected.Value.reason</span> }
+                    else if (twoStep && GuidanceModes.TwoStepReason(m.Hotkey) is { } why) { <span class="mm-warn">@why</span> }
                 </span>
                 <span class="mm-mode-actions">
                     @if (!m.IsAsk)
@@ -75,11 +77,11 @@
                             <input value="@m.Glyph" maxlength="3" @onchange="e => Edit(m.Id, x => x.Glyph = Glyph(e.Value))" />
                         </label>
                         <label>
-                            <span>Name <small>tab label, and the guidance's heading</small></span>
+                            <span>Name <Help Text="The tab label, and the guidance's heading" /></span>
                             <input value="@m.Name" maxlength="40" @onchange="e => Edit(m.Id, x => x.Name = Name(e.Value, x.Name))" />
                         </label>
                         <label class="wide">
-                            <span>Description <small>shown in menus and the cursor tooltip</small></span>
+                            <span>Description <Help Text="Shown in menus and the cursor tooltip" /></span>
                             <input value="@m.Description" maxlength="120" @onchange="e => Edit(m.Id, x => x.Description = Text(e.Value))" />
                         </label>
                     </div>
@@ -90,13 +92,13 @@
                     else
                     {
                         <label class="mm-mode-guidance">
-                            <span>Guidance <small>what the unpacker is told when this mode is active (combined with any other held modes, in this list's order)</small></span>
+                            <span>Guidance <Help Text="What the unpacker is told when this mode is active (combined with any other modes picked with it, in this list's order)" /></span>
                             <textarea rows="4" maxlength="@GuidanceModes.MaxGuidanceLength" @onchange="e => Edit(m.Id, x => x.Guidance = Text(e.Value))">@m.Guidance</textarea>
                             <small class="count">@m.Guidance.Length / @GuidanceModes.MaxGuidanceLength</small>
                         </label>
                         <label class="mm-check">
                             <input type="checkbox" checked="@m.AddToGlossary" @onchange="e => Edit(m.Id, x => x.AddToGlossary = (bool)e.Value!)" />
-                            <span>Add short phrases unpacked this way to my glossary <small>(off for modes that don't produce a definition, e.g. Restate)</small></span>
+                            <span>Add short phrases unpacked this way to my glossary <Help Text="Off for modes that don't produce a definition, e.g. Restate" /></span>
                         </label>
                     }
                     <div class="mm-row">
@@ -127,7 +129,15 @@
 
 @code {
     private List<GuidanceMode> Modes => Settings.Current.Modes;
-    private string? expanded, capturing, confirmDelete, reservedFor;
+    private string? expanded, capturing, confirmDelete;
+    /// <summary>The last key the user tried that can't be a mode key, and why.</summary>
+    private (string id, string reason)? rejected;
+    private bool twoStep => Settings.Current.HighlightFlow == HighlightFlow.TwoStep;
+
+    // Switching the highlight flow (above this editor) changes which keys are usable.
+    protected override void OnInitialized() => Settings.Changed += OnSettingsChanged;
+    private void OnSettingsChanged(AppSettings _) => InvokeAsync(StateHasChanged);
+    public void Dispose() => Settings.Changed -= OnSettingsChanged;
 
     private void Toggle(string id) => expanded = expanded == id ? null : id;
 
@@ -141,12 +151,15 @@
     private async Task Capture(string id)
     {
         capturing = id;
-        reservedFor = null;
+        rejected = null;
         StateHasChanged();
         var binding = await JS.InvokeAsync<string?>("mm.captureHotkey");
         capturing = null;
-        if (GuidanceModes.UsesReservedKey(binding)) reservedFor = id;
-        else if (!string.IsNullOrEmpty(binding)) Edit(id, m => m.Hotkey = binding);
+        if (string.IsNullOrEmpty(binding)) return;
+        if ((GuidanceModes.ReservedReason(binding) ?? (twoStep ? GuidanceModes.TwoStepReason(binding) : null)) is { } reason)
+            rejected = (id, reason);
+        else
+            Edit(id, m => m.Hotkey = binding);
     }
 
     private void Move(int index, int delta) => Settings.Update(s =>

@@ -1,0 +1,8 @@
+@* A small "?" that shows its text on hover or keyboard focus — for helper text that would otherwise crowd or
+   truncate a label. preventDefault: inside a <label>, a click on it mustn't toggle the label's input. *@
+<span class="mm-help" tabindex="0" role="note" aria-label="@Text" @onclick:preventDefault @onclick:stopPropagation>?<span class="mm-help-tip" aria-hidden="true">@if (ChildContent is not null) { @ChildContent } else { @Text }</span></span>
+
+@code {
+    [Parameter] public string Text { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

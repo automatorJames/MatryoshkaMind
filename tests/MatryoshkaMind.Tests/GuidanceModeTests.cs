@@ -124,6 +124,29 @@ public class GuidanceModeTests
         Assert.Equal(HighlightFlow.OneStep, s.HighlightFlow);
     }
 
+    [Theory]
+    [InlineData("KeyW")]
+    [InlineData("KeyT")]
+    [InlineData("KeyN")]
+    [InlineData("Shift+KeyW")]
+    [InlineData("Tab")]
+    public void Keys_the_browser_keeps_with_ctrl_are_reserved_with_a_reason(string binding)
+    {
+        Assert.Contains("browser keeps Ctrl+", GuidanceModes.ReservedReason(binding));
+        var s = new AppSettings();
+        s.Modes.Single(m => m.Id == "example").Hotkey = binding;
+        Assert.True(SettingsService.MigrateModes(s));
+        Assert.Equal("", s.Modes.Single(m => m.Id == "example").Hotkey);
+    }
+
+    [Fact]
+    public void No_default_uses_a_reserved_key()
+    {
+        Assert.All(GuidanceModes.Defaults, d => Assert.Null(GuidanceModes.ReservedReason(d.Hotkey)));
+        Assert.NotNull(GuidanceModes.TwoStepReason("Control"));   // Ctrl alone opens two-step's mode list
+        Assert.Null(GuidanceModes.TwoStepReason("KeyB"));
+    }
+
     [Fact]
     public void Ask_has_no_key()
     {

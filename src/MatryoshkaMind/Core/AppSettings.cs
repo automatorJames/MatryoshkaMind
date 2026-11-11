@@ -168,7 +168,7 @@ public sealed class SettingsService
             ask.Hotkey = "";
             changed = true;
         }
-        // Enter is reserved (it sends a two-step highlight).
+        // Reserved keys (Enter; Ctrl+W/T/N/Tab, which the browser keeps) can't be mode keys.
         foreach (var mode in s.Modes.Where(m => GuidanceModes.UsesReservedKey(m.Hotkey)))
         {
             mode.Hotkey = "";

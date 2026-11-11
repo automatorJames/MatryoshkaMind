@@ -88,7 +88,7 @@ public static class GuidanceModes
         },
         new()
         {
-            Id = "notation", Name = "Notation", Glyph = "∑", Hotkey = "KeyN", AddToGlossary = false,
+            Id = "notation", Name = "Notation", Glyph = "∑", Hotkey = "KeyO", AddToGlossary = false,
             Description = "Decode symbols and notation in plain words",
             Guidance = "Decode the notation in the highlighted text symbol by symbol (token by token for code): for each symbol, letter, operator, subscript or keyword, say in plain words what it stands for here, in reading order, as a compact list. Then give one sentence reading the whole expression aloud as plain English. Don't derive or prove anything.",
         },
@@ -118,7 +118,7 @@ public static class GuidanceModes
         },
         new()
         {
-            Id = "why", Name = "Why it matters", Glyph = "★", Hotkey = "KeyW",
+            Id = "why", Name = "Why it matters", Glyph = "★", Hotkey = "KeyH",
             Description = "The problem it solves — why it exists",
             Guidance = "Explain why this exists and why it matters: the problem it solves, what people did (or what goes wrong) without it, and when it's worth caring about in practice. Keep 'what it is' to a single clause; spend the words on 'why'.",
         },
@@ -148,11 +148,34 @@ public static class GuidanceModes
         },
     ];
 
-    /// <summary>Keys no mode may use: Enter sends a two-step highlight.</summary>
-    public static readonly IReadOnlyList<string> ReservedKeys = ["Enter", "NumpadEnter"];
+    /// <summary>
+    /// Keys no mode may use, and why. Enter sends the question box. Two-step picks modes with Ctrl + key, and the
+    /// browser keeps a few Ctrl combinations for itself — the page never even sees them.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> ReservedKeys = new Dictionary<string, string>
+    {
+        ["Enter"] = "Enter is reserved: it sends the question (or unpacks).",
+        ["NumpadEnter"] = "Enter is reserved: it sends the question (or unpacks).",
+        ["KeyW"] = BrowserKeeps("W", "closes the tab"),
+        ["KeyT"] = BrowserKeeps("T", "opens a new tab"),
+        ["KeyN"] = BrowserKeeps("N", "opens a new window"),
+        ["Tab"] = BrowserKeeps("Tab", "switches tabs"),
+    };
 
-    public static bool UsesReservedKey(string? hotkey) =>
-        !string.IsNullOrEmpty(hotkey) && hotkey.Split('+').Any(k => ReservedKeys.Contains(k));
+    private static string BrowserKeeps(string key, string what) =>
+        $"{key} can't be a mode key: two-step picks modes with Ctrl + key, and the browser keeps Ctrl+{key} for itself " +
+        $"(it {what}) — the page never sees it. Pick another key.";
+
+    /// <summary>Why this binding can't be used, or null if it can.</summary>
+    public static string? ReservedReason(string? hotkey) =>
+        string.IsNullOrEmpty(hotkey) ? null
+            : hotkey.Split('+').Select(k => ReservedKeys.GetValueOrDefault(k)).FirstOrDefault(r => r is not null);
+
+    public static bool UsesReservedKey(string? hotkey) => ReservedReason(hotkey) is not null;
+
+    /// <summary>Why this binding can't be used in two-step (where Ctrl on its own opens the mode list), or null.</summary>
+    public static string? TwoStepReason(string? hotkey) =>
+        hotkey == "Control" ? "Ctrl on its own can't be a mode key in two-step: holding it opens the mode list. Pick a letter (you'll press Ctrl + it)." : null;
 
     public static List<GuidanceMode> CloneDefaults() => Defaults.Select(d => d.Clone()).ToList();
 
