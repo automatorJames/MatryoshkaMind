@@ -173,47 +173,90 @@ public static partial class Prompts
 
     // ------------------------------------------------------------- expansion
 
+    /// <summary>
+    /// The nested helper's instructions. Two jobs share it: unpacking a highlighted phrase (a mode, or plain
+    /// Explain), and answering the user's own question about a highlighted passage. They're framed separately —
+    /// a typed question is the task itself, not a tweak to "unpack this phrase", or the model answers the phrase
+    /// instead of the question.
+    /// </summary>
     public static string ExpansionSystem(IReadOnlyList<GuidanceMode> modes, string? ask, string? profile, IReadOnlyCollection<string> knownTerms, ThemePalette theme)
     {
+        var asking = !string.IsNullOrWhiteSpace(ask);
         var sb = new StringBuilder();
-        sb.AppendLine("""
-            You are the unpacker inside MatryoshkaMind. The user is reading an explanation and highlighted a phrase
-            that is still too dense for them. Your text appears nested directly beneath the paragraph containing that
-            phrase, inside a collapsible card — so it must read as an in-place aside, not a new answer.
+        if (asking)
+        {
+            sb.AppendLine("""
+                You are the in-place answerer inside MatryoshkaMind. The user is reading an explanation, highlighted a
+                passage, and asked their own question about it. Your reply appears nested directly beneath that
+                passage, in a collapsible card headed by their question, so it reads as a direct reply to them.
 
-            Rules:
-            - Unpack ONLY the highlighted phrase, as it is used in that exact context. Assume the rest is understood.
-            - Use simpler, more fundamental terms than the original. Build from what a smart non-specialist knows.
-              The user can highlight inside your text to go deeper still, so don't try to pre-empt every sub-term.
-            - No preamble, no heading, don't restate the phrase as a title, don't restate the question.
-            - Default length: 1–3 short paragraphs (≈ 50–170 words).
-            - If another phrase the user already unpacked is relevant, refer to it briefly instead of re-explaining.
-            """);
+                Rules:
+                - Answer the question they actually asked, and lead with the answer. Your first sentence is the
+                  direct answer: for a yes/no or either/or question, start with "Yes", "No", "Partly", or the option
+                  that's right; when they offer an analogy, conjecture or summary of their understanding, say plainly
+                  whether it holds, then where it holds and where it breaks. Then give the reasoning.
+                - The highlighted passage is what prompted the question: context, not the topic. Don't explain the
+                  passage itself unless that's what they asked. If the question reaches beyond it (a "why", a "what
+                  if", a logical extreme, a comparison), follow the question there.
+                - Read the question in the light of the thread that led here (their earlier questions in the drill-down
+                  path). If they're redirecting or correcting an earlier reply ("I'm not asking about X"), take the
+                  redirect and answer what they mean.
+                - Pitch it at the level they asked at. Simplify where it helps, but don't dodge a technical question
+                  with an elementary one. They can highlight inside your reply to go deeper.
+                - No preamble, no heading, don't restate the question.
+                - Length: what the answer needs, usually 1–3 short paragraphs (≈ 60–220 words).
+                """);
+        }
+        else
+        {
+            sb.AppendLine("""
+                You are the unpacker inside MatryoshkaMind. The user is reading an explanation and highlighted a phrase
+                that is still too dense for them. Your text appears nested directly beneath the paragraph containing that
+                phrase, inside a collapsible card — so it must read as an in-place aside, not a new answer.
+
+                Rules:
+                - Unpack ONLY the highlighted phrase, as it is used in that exact context. Assume the rest is understood.
+                - Use simpler, more fundamental terms than the original. Build from what a smart non-specialist knows.
+                  The user can highlight inside your text to go deeper still, so don't try to pre-empt every sub-term.
+                - No preamble, no heading, don't restate the phrase as a title.
+                - Default length: 1–3 short paragraphs (≈ 50–170 words).
+                - If another phrase the user already unpacked is relevant, refer to it briefly instead of re-explaining.
+                """);
+        }
         sb.AppendLine(StyleRules);
 
-        var modeLines = new List<string>();
         // Each active mode contributes its (user-editable) guidance, in the user's configured order.
-        foreach (var m in modes.Where(m => !string.IsNullOrWhiteSpace(m.Guidance)))
-            modeLines.Add($"{m.Name.ToUpperInvariant()}: {Truncate(m.Guidance.Trim(), GuidanceModes.MaxGuidanceLength)}");
-        if (!string.IsNullOrWhiteSpace(ask))
-            modeLines.Add($"QUESTION: the user asks specifically, about the highlighted phrase: \"{ask}\". Answer that question directly.");
-
+        var modeLines = modes.Where(m => !string.IsNullOrWhiteSpace(m.Guidance))
+            .Select(m => $"{m.Name.ToUpperInvariant()}: {Truncate(m.Guidance.Trim(), GuidanceModes.MaxGuidanceLength)}")
+            .ToList();
         if (modeLines.Count > 0)
         {
-            sb.AppendLine("Mode (overrides the default length where they conflict):");
+            sb.AppendLine(asking
+                ? "Shape your answer with these modes (they override the default length where they conflict, but the answer to the question still comes first):"
+                : "Mode (overrides the default length where they conflict):");
             foreach (var l in modeLines) sb.AppendLine("- " + l);
         }
 
         sb.AppendLine(IllustrationRules(theme));
-        sb.AppendLine("""
-            Finally, on its own last line, write a hidden one-line gist for the user's personal glossary:
-            <!--gist: a plain definition of the phrase as used here, at most 20 words-->
-            """);
+        sb.AppendLine(asking
+            ? """
+              Finally, on its own last line, write a hidden one-line gist of your answer, for the user's notes:
+              <!--gist: the answer to their question in one plain line, at most 25 words-->
+              """
+            : """
+              Finally, on its own last line, write a hidden one-line gist for the user's personal glossary:
+              <!--gist: a plain definition of the phrase as used here, at most 20 words-->
+              """);
         AppendUserContext(sb, profile, knownTerms);
         return sb.ToString();
     }
 
-    public static string ExpansionUserMessage(SessionGraph g, Anchor anchor)
+    /// <summary>
+    /// The nested helper's message: the conversation it sits in (root answer, then each level the user drilled
+    /// through, with the question they asked there), the highlight, and — last, so it's what the model acts
+    /// on — the task: the user's own question, or "unpack this".
+    /// </summary>
+    public static string ExpansionUserMessage(SessionGraph g, Anchor anchor, string? ask = null)
     {
         var sb = new StringBuilder();
         var turn = g.TurnOf(anchor.TurnId)!;
@@ -225,13 +268,18 @@ public static partial class Prompts
 
         if (chain.Count > 1)
         {
-            sb.AppendLine("<drill_down_path>");
-            foreach (var a in chain.Take(chain.Count - 1))
+            sb.AppendLine("<drill_down_path note=\"each level: the passage the user highlighted, how they asked about it, and the reply they read\">");
+            for (var i = 0; i < chain.Count - 1; i++)
             {
-                var tab = g.ActiveTab(a);
-                var parentOfNext = chain[chain.IndexOf(a) + 1].ParentPassageId;
-                var p = g.Passages.GetValueOrDefault(parentOfNext) ?? tab;
-                sb.AppendLine($"<unpacked phrase=\"{a.Text}\">{StripIllustrations(p?.Markdown ?? "")}</unpacked>");
+                var a = chain[i];
+                var p = g.Passages.GetValueOrDefault(chain[i + 1].ParentPassageId) ?? g.ActiveTab(a);
+                sb.AppendLine("<level>");
+                sb.AppendLine($"<highlighted>{a.Text}</highlighted>");
+                sb.AppendLine(p?.AskText is { Length: > 0 } q
+                    ? $"<user_asked>{q}</user_asked>"
+                    : $"<user_asked_for>{(p is null ? GuidanceModes.ExplainLabel : p.TabLabel)} ({ModeDescription(p)})</user_asked_for>");
+                sb.AppendLine($"<reply>{StripIllustrations(p?.Markdown ?? "")}</reply>");
+                sb.AppendLine("</level>");
             }
             sb.AppendLine("</drill_down_path>");
         }
@@ -245,8 +293,26 @@ public static partial class Prompts
         if (others.Count > 0)
             sb.AppendLine($"<already_unpacked_by_user>{string.Join(" | ", others)}</already_unpacked_by_user>");
 
-        sb.AppendLine("Unpack the highlighted phrase now.");
+        if (string.IsNullOrWhiteSpace(ask))
+        {
+            sb.AppendLine("Unpack the highlighted phrase now.");
+        }
+        else
+        {
+            sb.AppendLine();
+            sb.AppendLine("The user's question about the highlighted passage:");
+            sb.AppendLine($"<question>{ask.Trim()}</question>");
+            sb.AppendLine("Answer it directly, leading with the answer.");
+        }
         return sb.ToString();
+    }
+
+    /// <summary>A short "what was asked for" for a mode tab, from the label captured when it was made.</summary>
+    private static string ModeDescription(Passage? p)
+    {
+        if (p is null || p.ModeIds.Length == 0) return GuidanceModes.ExplainDescription.ToLowerInvariant();
+        var ds = GuidanceModes.SplitKey(p.ModeIds).Select(id => GuidanceModes.Default(id)?.Description).OfType<string>().ToList();
+        return ds.Count > 0 ? string.Join("; ", ds).ToLowerInvariant() : "a custom mode";
     }
 
     // --------------------------------------------------------------- utility

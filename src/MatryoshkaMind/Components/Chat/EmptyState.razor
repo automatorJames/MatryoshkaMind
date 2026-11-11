@@ -1,5 +1,3 @@
-@inject SettingsService Settings
-
 <div class="mm-empty">
     <div class="mm-empty-dolls" aria-hidden="true">
         <Doll Size="92" Color="var(--vermilion)" Class="d1" />
@@ -13,25 +11,6 @@
         Ask about anything. When part of the answer is still dense, <b>drag-highlight it</b> — it opens up right there,
         like a doll inside a doll. Keep going as deep as you like, as many places as you like, all at once.
     </p>
-
-    <div class="mm-keys">
-        @{ var twoStep = Settings.Current.HighlightFlow == HighlightFlow.TwoStep; }
-        <div class="mm-key"><span class="cap">@(twoStep ? "drag, then Enter" : "drag")</span><span>Unpack in simpler terms</span></div>
-        @{ var bound = Settings.Current.Modes.Where(m => m.Enabled && m.Hotkey.Length > 0).ToList(); }
-        @foreach (var mode in bound.Take(7))
-        {
-            <div class="mm-key"><span class="cap">@(twoStep ? $"drag, then {Composer.Pretty(mode.Hotkey)}" : $"{Composer.Pretty(mode.Hotkey)} + drag")</span><span>@mode.Description</span></div>
-        }
-        @if (bound.Count > 7)
-        {
-            <a class="mm-key more" href="/settings"><span class="cap">+@(bound.Count - 7) more</span><span>@string.Join(" · ", bound.Skip(7).Select(m => m.Name))</span></a>
-        }
-        @if (Settings.Current.Modes.FirstOrDefault(m => m.IsAsk) is { Enabled: true })
-        {
-            <div class="mm-key"><span class="cap">@(twoStep ? "drag, then Esc" : "drag + Esc")</span><span>Ask your own question about it</span></div>
-        }
-        <div class="mm-key"><span class="cap">Esc</span><span>Oops — cancel the last unpack</span></div>
-    </div>
 
     <div class="mm-starters">
         @foreach (var s in Starters)

@@ -13,15 +13,34 @@
         <button class="mm-twist" data-act="toggle" title="Fold (Enter / ←)" @onclick="Collapse" disabled="@Zoomed">
             <span class="mm-twist-doll"></span>
         </button>
-        <span class="mm-card-phrase" title="@Anchor.Context">@Prompts.Truncate(Anchor.Text, 90)</span>
+        @* What was asked (the user's own words, or the canned mode's), in place of re-quoting the phrase: the phrase
+           is underlined just above, and hovering this tints it. *@
+        @if (active?.AskText is { Length: > 0 } asked)
+        {
+            <span class="mm-card-q asked" data-q-anchor="@Anchor.Id">
+                <span class="t">@asked</span>
+                @if (active.ModeLabel is { } ml)
+                {
+                    <small><span class="g">@active.ModeGlyph</span>@ml</small>
+                }
+            </span>
+        }
+        else
+        {
+            <span class="mm-card-q canned" data-q-anchor="@Anchor.Id"><span class="g">@(active?.TabGlyph ?? GuidanceModes.ExplainGlyph)</span>@(active is null ? GuidanceModes.ExplainDescription : TabDescription(active))</span>
+        }
 
         <nav class="mm-tabs" role="tablist">
-            @foreach (var t in tabs)
+            @* With one take the question above says it all; tabs appear once there's a choice. *@
+            @if (tabs.Count > 1)
             {
-                <button role="tab" class="mm-tab @(t.Id == active?.Id ? "on" : "")" @onclick="() => Select(t)" title="@(t.AskText ?? TabDescription(t))">
-                    <span class="g">@t.TabGlyph</span>@t.TabLabel
-                    @if (t.IsBusy) { <span class="mm-spin"></span> }
-                </button>
+                @foreach (var t in tabs)
+                {
+                    <button role="tab" class="mm-tab @(t.Id == active?.Id ? "on" : "")" @onclick="() => Select(t)" title="@(t.AskText ?? TabDescription(t))">
+                        <span class="g">@t.TabGlyph</span>@t.TabLabel
+                        @if (t.IsBusy) { <span class="mm-spin"></span> }
+                    </button>
+                }
             }
             <span class="mm-add-tab">
                 <button class="mm-tab add" title="Another take on this phrase" @onclick="() => menuOpen = !menuOpen">＋</button>
@@ -65,7 +84,7 @@
         @if (askOpen)
         {
             <form class="mm-ask" @onsubmit="SubmitAsk">
-                <input @ref="askInput" placeholder="Ask about “@Prompts.Truncate(Anchor.Text, 40)”…" @bind="askText" @bind:event="oninput" />
+                <textarea @ref="askInput" rows="1" placeholder="Ask about “@Prompts.Truncate(Anchor.Text, 40)”…" @bind="askText" @bind:event="oninput"></textarea>
                 <button type="submit" class="mm-btn small" disabled="@string.IsNullOrWhiteSpace(askText)">Ask</button>
                 <button type="button" class="mm-link-btn" @onclick="() => askOpen = false">cancel</button>
             </form>
@@ -75,6 +94,7 @@
 
 @code {
     [CascadingParameter] public ChatContext Ctx { get; set; } = default!;
+    [Inject] private IJSRuntime JS { get; set; } = default!;
     [Parameter, EditorRequired] public Anchor Anchor { get; set; } = default!;
     [Parameter] public int Depth { get; set; } = 1;
     [Parameter] public bool Zoomed { get; set; }
@@ -103,7 +123,13 @@
         if (focusAsk)
         {
             focusAsk = false;
-            try { await askInput.FocusAsync(); } catch { /* not rendered */ }
+            try
+            {
+                await JS.InvokeVoidAsync("mm.autoGrow", askInput, 320);
+                await JS.InvokeVoidAsync("mm.submitOnEnter", askInput);
+                await askInput.FocusAsync();
+            }
+            catch { /* not rendered */ }
         }
         var active = Ctx.Graph.ActiveTab(Anchor);
         if (active is not null && IsRecent(active) && recentTimer is null)

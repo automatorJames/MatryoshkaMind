@@ -134,8 +134,10 @@ public sealed partial class ThemePalette
         for (var i = 0; i < depth.Length; i++)
         {
             var (r, g, b) = Rgb(depth[i]);
-            sb.Append($"::highlight(mm-a{i + 1}){{background-color:rgba({r},{g},{b},.2);text-decoration:underline 2px {depth[i]};text-underline-offset:4px}}");
-            sb.Append($"::highlight(mm-c{i + 1}){{background-color:rgba({r},{g},{b},.09);text-decoration:underline dashed 1.5px {depth[i]};text-underline-offset:4px}}");
+            // At rest a highlight is only underlined; hovering its card's question tints it (mm-h).
+            sb.Append($"::highlight(mm-a{i + 1}){{text-decoration:underline 2px {depth[i]};text-underline-offset:4px}}");
+            sb.Append($"::highlight(mm-c{i + 1}){{text-decoration:underline dashed 1.5px {depth[i]};text-underline-offset:4px}}");
+            sb.Append($"::highlight(mm-h{i + 1}){{background-color:rgba({r},{g},{b},.3);text-decoration:underline 2px {depth[i]};text-underline-offset:4px}}");
         }
         var (gr, gg, gb) = Rgb(Gold);
         sb.Append($"::highlight(mm-known){{text-decoration:underline dotted 1.5px rgba({gr},{gg},{gb},.75);text-underline-offset:5px}}");

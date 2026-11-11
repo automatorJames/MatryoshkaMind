@@ -94,4 +94,55 @@ public class ConversationTests
         Assert.Null(ClaudeTranscripts.Find(id));
         ClaudeTranscripts.Delete(id); // never throws
     }
+
+    // A question asked two levels down: root answer → "asked about noise" → highlight inside that reply.
+    private static (SessionGraph g, Anchor inner) NestedQuestion()
+    {
+        var g = new SessionGraph(new Session());
+        var turn = new Turn { Ordinal = 1, Question = "Explain loss curves" };
+        var answer = new Passage { TurnId = turn.Id, Markdown = "The model predicts the noise that was added.", Status = PassageStatus.Done };
+        turn.AnswerPassageId = answer.Id;
+        g.Turns.Add(turn);
+        g.Passages[answer.Id] = answer;
+        var outer = new Anchor { TurnId = turn.Id, ParentPassageId = answer.Id, Text = "predicts the noise" };
+        g.Anchors[outer.Id] = outer;
+        var reply = new Passage
+        {
+            TurnId = turn.Id, AnchorId = outer.Id, Status = PassageStatus.Done,
+            AskText = "Is it predicting noise or the image?", Markdown = "Both: they're the same information.",
+        };
+        g.Passages[reply.Id] = reply;
+        outer.ActivePassageId = reply.Id;
+        var inner = new Anchor { TurnId = turn.Id, ParentPassageId = reply.Id, Text = "the same information", Context = "Both: they're ⟦the same information⟧." };
+        g.Anchors[inner.Id] = inner;
+        return (g, inner);
+    }
+
+    [Fact]
+    public void A_typed_question_is_the_task_not_a_tweak_to_unpacking()
+    {
+        var (g, inner) = NestedQuestion();
+        const string q = "Is that a hard mathematical constraint?";
+        var msg = Prompts.ExpansionUserMessage(g, inner, q);
+        Assert.DoesNotContain("Unpack the highlighted phrase now.", msg);
+        Assert.Contains($"<question>{q}</question>", msg);
+        Assert.True(msg.LastIndexOf(q, StringComparison.Ordinal) > msg.IndexOf("<highlight>", StringComparison.Ordinal)); // the question comes last
+        // The thread of earlier questions is visible, so a follow-up ("Focus: I'm not asking about…") makes sense.
+        Assert.Contains("<user_asked>Is it predicting noise or the image?</user_asked>", msg);
+
+        var system = Prompts.ExpansionSystem([], q, null, [], ThemePresets.Default);
+        Assert.DoesNotContain("Unpack ONLY the highlighted phrase", system);
+        Assert.Contains("lead with the answer", system);
+        Assert.Contains("the answer to their question in one plain line", system); // gist summarises the answer, not the phrase
+    }
+
+    [Fact]
+    public void Plain_unpack_still_ends_with_the_unpack_instruction()
+    {
+        var (g, inner) = NestedQuestion();
+        var msg = Prompts.ExpansionUserMessage(g, inner);
+        Assert.EndsWith("Unpack the highlighted phrase now.", msg.TrimEnd());
+        Assert.DoesNotContain("<question>", msg);
+        Assert.Contains("Unpack ONLY the highlighted phrase", Prompts.ExpansionSystem([], null, null, [], ThemePresets.Default));
+    }
 }

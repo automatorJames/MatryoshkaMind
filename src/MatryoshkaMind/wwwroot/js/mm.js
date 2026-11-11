@@ -24,13 +24,12 @@ window.mm = (() => {
   let refreshQueued = false;
   let mentionOpen = false;
   let dragCancelled = false;     // Esc / right-click during a drag
-  let askArmed = false;
-  let swallowMouseup = false;    // the release of a click inside the two-step menu          // one-step: Esc during a drag switched it to "ask your own question"
+  let askArmed = false;          // one-step: Esc during a drag switched it to "ask your own question"
   let suppressContext = false;   // swallow the context menu after a right-click cancel
-  let askBox = null;             // the "Ask anything" popup, when open
+  let askBox = null;             // the question box, when open
+  let askState = null;           // its state: { info, box, input, dock, expanded, selected, down, chord }
   let pendingNav = null;         // a navigation letter that's also a mode key: acted on at release (see keydown)
   let twoStep = false;           // highlight flow: false = hold keys while releasing, true = choose after release
-  let menu = null;               // the open two-step menu: { info, x, y, selected, down, chord }
   const vanishing = new Set();   // anchor ids hidden optimistically while the server catches up
 
   const MODIFIERS = { Shift: "Shift", Control: "Control", Alt: "Alt", Meta: "Meta" };
@@ -277,17 +276,6 @@ window.mm = (() => {
     if (tip) return tip;
     tip = document.createElement("div");
     tip.className = "mm-cursor-tip";
-    // Two-step menu: clicking a row unpacks with that mode right away (plus any toggled with keys).
-    // stopPropagation: the document's "clicked outside the menu" handler mustn't see this press.
-    tip.addEventListener("mousedown", e => {
-      if (!menu) return;
-      e.preventDefault();
-      e.stopPropagation();
-      swallowMouseup = true; // ...and its release isn't the end of a highlight either
-      if (e.target.closest?.("tr[data-ask]")) { menuAsk(); return; }
-      const row = e.target.closest?.("tr[data-mode]");
-      if (row) { menu.selected.add(row.dataset.mode); submitMenu(); }
-    });
     document.body.appendChild(tip);
     return tip;
   }
@@ -311,7 +299,7 @@ window.mm = (() => {
     return rows || canAsk() ? `<table class="mm-tip-table">${rows}${askRow(false)}</table>` : "";
   }
 
-  // Ask isn't a key-bound mode: Esc while highlighting switches to typing your own question, in both flows.
+  // Ask isn't a key-bound mode: one-step's Esc while highlighting switches to typing your own question.
   function askRow(lit) {
     if (!canAsk()) return "";
     const a = modeInfo.ask;
@@ -338,7 +326,6 @@ window.mm = (() => {
     const hasSel = sel && !sel.isCollapsed;
     if (askArmed) {
       const t = ensureTip();
-      t.classList.remove("menu");
       t.innerHTML = `<table class="mm-tip-table">${askRow(true)}</table>`
         + `<div class="mm-tip-foot">release, then type your question · <kbd>Esc</kbd> cancel</div>`;
       placeTip(t, x, y);
@@ -348,7 +335,6 @@ window.mm = (() => {
     const modes = modesFor(keys);
     if (!hasSel && modes.length === 0) { hideTip(); return; }
     const t = ensureTip();
-    t.classList.remove("menu");
     const foot = modes.length
       ? `release to unpack · <b>${esc(modes.map(modeLabel).join(" + "))}</b>`
       : "release to explain simply · hold keys to add modes";
@@ -356,96 +342,156 @@ window.mm = (() => {
     placeTip(t, x, y);
   }
 
-  function hideTip() { if (!menu) tip?.classList.remove("on"); }
+  function hideTip() { tip?.classList.remove("on"); }
 
-  // ------------------------------------------------------ two-step menu
-  // After the drag is released the table stays put. A key (or chord) toggles its mode(s) once it has been
-  // pressed and fully released; Enter unpacks with whatever is on, clicking a row unpacks with that one too,
-  // Ctrl+C copies the phrase, Esc switches to Ask (again: cancel), clicking elsewhere cancels.
+  // ------------------------------------------------------ the question box
+  // After a highlight is released (two-step; one-step after Esc) a box opens with the cursor in it, for the user's
+  // own question. Two-step docks a thin strip of modes above it: holding Ctrl expands that to every mode, keys
+  // (or clicks) toggle modes on and off, and releasing Ctrl unpacks with the ones on (plus any question typed).
+  // Enter asks the question (on an empty box: explain simply), Esc cancels, clicking elsewhere cancels.
 
-  function openMenu(d, x, y) {
-    closeMenu(false);
-    paintPreview(d.range); // keep the phrase lit while choosing
-    menu = { info: d.info, x, y, selected: new Set(), down: new Set(), chord: new Set() };
-    renderMenu();
+  // Ctrl + these belong to the browser (close tab, new tab, new window, switch tab): a page can't stop them.
+  const BROWSER_CTRL = new Set(["KeyW", "KeyT", "KeyN", "Tab"]);
+
+  function nonCtrl(binding) { return bindingKeys(binding).filter(k => k !== "Control"); }
+
+  // The modes a chord pressed while Ctrl is held selects. A binding of Ctrl alone can't be keyed here.
+  function modesWithCtrl(chord) {
+    return modesFor(new Set([...chord, "Control"])).filter(m => nonCtrl(hotkeys[m]).length > 0);
   }
 
-  function renderMenu() {
-    if (!menu) return;
-    const t = ensureTip();
-    t.classList.add("menu");
-    const on = Object.keys(hotkeys).filter(m => menu.selected.has(m));
-    const what = on.length ? `<b>${esc(on.map(modeLabel).join(" + "))}</b>` : "explain simply";
-    const escape = canAsk() ? "<kbd>Esc</kbd> ask your own · <kbd>Esc</kbd><kbd>Esc</kbd> cancel" : "<kbd>Esc</kbd> cancel";
-    t.innerHTML = modeTable(menu.chord, menu.selected)
-      + `<div class="mm-tip-foot">${what} · <kbd>Enter</kbd> or click unpack · ${escape} · <kbd>Ctrl</kbd><kbd>C</kbd> copy</div>`;
-    placeTip(t, menu.x, menu.y);
+  function isCtrlModeKey(name) {
+    return !BROWSER_CTRL.has(name) && Object.values(hotkeys).some(b => nonCtrl(b).includes(name));
   }
 
-  function canAsk() { return "ask" in modeInfo; } // modeInfo holds the enabled modes
-
-  function toggleMenuMode(m) {
-    if (menu.selected.has(m)) menu.selected.delete(m);
-    else menu.selected.add(m);
+  // Whether a mode can be toggled from the keyboard in the dock (otherwise: click it).
+  function ctrlKeyable(m) {
+    const ks = nonCtrl(hotkeys[m]);
+    if (!ks.length || ks.some(k => BROWSER_CTRL.has(k))) return false;
+    return modesWithCtrl(new Set(ks)).includes(m);
   }
 
-  function closeMenu(keepPreview) {
-    if (!menu) return;
-    menu = null;
-    tip?.classList.remove("on", "menu");
-    if (!keepPreview) paintPreview(null);
+  function dockModes() { return Object.keys(modeInfo).filter(m => m !== "ask"); }
+
+  function dockKeyCell(m) {
+    if (ctrlKeyable(m)) return nonCtrl(hotkeys[m]).map(k => `<kbd>${esc(prettyKey(k))}</kbd>`).join("<i>+</i>");
+    const ks = nonCtrl(hotkeys[m]);
+    if (ks.some(k => BROWSER_CTRL.has(k)))
+      return `<span class="x" title="The browser owns Ctrl+${esc(ks.map(prettyKey).join("+"))} — click this mode instead, or rebind it in Settings">click</span>`;
+    return `<span class="x" title="No key that works with Ctrl — click it">click</span>`;
   }
 
-  // Drop the menu and any toggled modes, and ask your own question about the phrase instead.
-  function menuAsk() {
-    const { info, x, y } = menu;
-    closeMenu(true);
-    openAsk(info, x, y);
+  function renderDock() {
+    const st = askState;
+    if (!st?.dock) return;
+    const dock = st.dock, modes = dockModes();
+    dock.hidden = modes.length === 0;
+    if (!modes.length) return;
+    if (!st.expanded) {
+      const few = modes.slice(0, 4);
+      dock.classList.remove("open");
+      dock.innerHTML = `<span class="lead">hold <kbd>Ctrl</kbd> for modes</span>`
+        + few.map(m => `<button type="button" data-mode="${esc(m)}" title="${esc(modeInfo[m]?.desc ?? "")}">`
+          + `${ctrlKeyable(m) ? `<kbd>${esc(nonCtrl(hotkeys[m]).map(prettyKey).join("+"))}</kbd>` : `<span class="g">${esc(modeInfo[m]?.glyph ?? "✦")}</span>`}`
+          + `${esc(modeLabel(m))}</button>`).join("")
+        + `<span class="more"></span>`;
+      // Only whole chips: drop from the end until the strip fits, counting the rest as "+N".
+      const more = dock.querySelector(".more");
+      const chips = [...dock.querySelectorAll("button")];
+      let hidden = modes.length - chips.length;
+      const fit = () => { more.textContent = hidden ? `+${hidden}` : ""; return dock.scrollWidth <= dock.clientWidth; };
+      while (!fit() && chips.length) { chips.pop().remove(); hidden++; }
+    } else {
+      const pressed = new Set(modesWithCtrl(st.chord));
+      const rows = modes.map(m => {
+        const cls = [st.selected.has(m) ? "sel" : "", pressed.has(m) ? "press" : ""].filter(Boolean).join(" ");
+        return `<tr data-mode="${esc(m)}" class="${cls}"><td class="k">${dockKeyCell(m)}</td>`
+          + `<td class="g">${esc(modeInfo[m]?.glyph ?? "✦")}</td><td class="n">${esc(modeLabel(m))}</td>`
+          + `<td class="d">${esc(modeInfo[m]?.desc ?? "")}</td></tr>`;
+      }).join("");
+      const on = modes.filter(m => st.selected.has(m));
+      const typed = st.input.value.trim() ? " + your question" : "";
+      const foot = on.length
+        ? `release <kbd>Ctrl</kbd> to unpack · <b>${esc(on.map(modeLabel).join(" + "))}${typed}</b>`
+        : `tap a key or click to toggle · release <kbd>Ctrl</kbd> to unpack with them`;
+      dock.classList.add("open");
+      dock.innerHTML = `<table class="mm-tip-table">${rows}</table><div class="mm-tip-foot">${foot}</div>`;
+    }
+    // Docked above the box; flipped below it when there isn't room above, and kept inside the window.
+    dock.classList.remove("below");
+    dock.style.left = "";
+    if (st.box.getBoundingClientRect().top - dock.offsetHeight - 6 < 8) dock.classList.add("below");
+    if (st.expanded) {
+      const over = dock.getBoundingClientRect().right - (window.innerWidth - 8);
+      if (over > 0) dock.style.left = (-1 - over) + "px";
+    }
   }
 
-  async function submitMenu() {
-    const { info, selected } = menu;
-    const modes = Object.keys(hotkeys).filter(m => selected.has(m));
-    closeMenu(false);
-    await sendHighlight(info, modes, null);
+  function toggleAskMode(m) {
+    if (askState.selected.has(m)) askState.selected.delete(m);
+    else askState.selected.add(m);
   }
 
-  function menuKeyDown(e) {
-    const name = keyName(e);
-    if (e.key === "Escape") {
-      e.preventDefault();
-      // First Esc: ask your own question instead (a second Esc, in the Ask box, cancels).
-      // If Ask is disabled, Esc cancels straight away.
-      if (canAsk()) menuAsk();
-      else { closeMenu(false); toast("Highlight cancelled"); }
+  function collapseDock() {
+    if (!askState?.dock) return;
+    askState.expanded = false;
+    askState.down.clear();
+    askState.chord.clear();
+    askState.selected.clear();
+    renderDock();
+  }
+
+  // Window-level (capture) keys while the box is open; the textarea's own handler does Enter / Esc / copy.
+  function askKeyDown(e) {
+    const st = askState;
+    if (!st?.dock) return;
+    if (e.key === "Control") {
+      if (!st.expanded && !e.repeat) {
+        st.expanded = true;
+        st.down.clear(); st.chord.clear(); st.selected.clear();
+        renderDock();
+      }
       return;
     }
-    if (isEnter(name)) { e.preventDefault(); if (!e.repeat) submitMenu(); return; }
-    if ((e.ctrlKey || e.metaKey) && e.code === "KeyC") {
-      // Copy, as usual: the phrase (as read, without KaTeX's hidden duplicate text), and dismiss the menu.
-      e.preventDefault();
-      const text = menu.info.text;
-      closeMenu(false);
-      navigator.clipboard.writeText(text).then(() => toast("Copied"), () => toast("Couldn't copy", "bad"));
-      return;
-    }
-    if (isModeKey(name) || e.key === "Alt") e.preventDefault();
-    if (e.repeat || menu.down.has(name)) return;
-    menu.down.add(name);
-    menu.chord.add(name);
-    renderMenu();
+    if (!st.expanded || !e.ctrlKey) return;
+    const name = keyName(e);
+    // A key that picks a mode doesn't do its usual Ctrl+key thing (select all, paste…); other keys still do.
+    if (!isCtrlModeKey(name)) return;
+    e.preventDefault();
+    if (e.repeat || st.down.has(name)) return;
+    st.down.add(name);
+    st.chord.add(name);
+    renderDock();
   }
 
-  function menuKeyUp(e) {
+  function askKeyUp(e) {
+    const st = askState;
+    if (!st?.dock) return;
     const name = keyName(e);
-    if (!menu.down.delete(name)) return; // a key that was already down when the menu opened
-    if (isModeKey(name) || e.key === "Alt") e.preventDefault();
-    if (menu.down.size === 0) {
-      // The whole chord is up: that's one full press, so toggle what it selects.
-      for (const m of modesFor(menu.chord)) toggleMenuMode(m);
-      menu.chord.clear();
+    if (st.down.delete(name)) {
+      e.preventDefault();
+      if (st.down.size === 0) {
+        // The whole chord is up: that's one full press, so toggle what it selects.
+        for (const m of modesWithCtrl(st.chord)) toggleAskMode(m);
+        st.chord.clear();
+      }
+      renderDock();
+      return;
     }
-    renderMenu();
+    if (e.key === "Control" && st.expanded) {
+      // A chord still half-held when Ctrl comes up counts as pressed.
+      if (st.down.size) for (const m of modesWithCtrl(st.chord)) toggleAskMode(m);
+      const on = dockModes().filter(m => st.selected.has(m));
+      if (on.length) { submitAsk(on); return; }
+      collapseDock();
+    }
+  }
+
+  async function submitAsk(modes) {
+    const { info, input } = askState;
+    const q = input.value.trim() || null;
+    closeAsk(false);
+    await sendHighlight(info, modes, q);
   }
 
   let lastMouse = { x: 0, y: 0 };
@@ -496,14 +542,25 @@ window.mm = (() => {
         if (!s || !e) continue;
         const r = document.createRange();
         try { r.setStart(s[0], s[1]); r.setEnd(e[0], e[1]); } catch { continue; }
-        const name = `mm-${a.c ? "c" : "a"}${((a.d - 1) % 6) + 1}`;
+        const tint = ((a.d - 1) % 6) + 1;
+        const name = `mm-${a.c ? "c" : "a"}${tint}`;
         (groups[name] ??= []).push(r);
         if (a.u) (groups["mm-understood"] ??= []).push(r);
-        anchorItems.push({ id: a.id, range: r, bodies: new Set([sBody, eBody]), multi: a.sb !== a.eb });
+        anchorItems.push({ id: a.id, range: r, bodies: new Set([sBody, eBody]), multi: a.sb !== a.eb, lit: `mm-h${tint}` });
       }
     });
     for (const k of [...CSS.highlights.keys()]) if (/^mm-(a|c)\d$|^mm-understood$/.test(k)) CSS.highlights.delete(k);
     for (const [k, ranges] of Object.entries(groups)) CSS.highlights.set(k, new Highlight(...ranges));
+    paintLit();
+  }
+
+  // Highlights are underlined at rest; hovering a card's question tints the passage it was asked about.
+  let litAnchor = null;
+  function paintLit() {
+    if (!supportsHighlights()) return;
+    for (const k of [...CSS.highlights.keys()]) if (/^mm-h\d$/.test(k)) CSS.highlights.delete(k);
+    const it = litAnchor && anchorItems.find(a => a.id === litAnchor);
+    if (it) CSS.highlights.set(it.lit, new Highlight(it.range));
   }
 
   function setGlossary(terms, enabled) {
@@ -662,12 +719,11 @@ window.mm = (() => {
 
     window.addEventListener("keydown", e => {
       held.add(keyName(e));
-      if (menu) { menuKeyDown(e); return; }
-      if (askBox) return; // the popup's own handlers deal with keys
+      if (askBox) { askKeyDown(e); return; } // the rest is the box's own handlers
       if (e.key === "Escape" && downInPassage && !dragCancelled && !window.getSelection()?.isCollapsed) {
         e.preventDefault(); e.stopPropagation();
         // One-step: the first Esc switches this highlight to asking your own question; the second cancels it.
-        // (Two-step shows nothing during the drag, so Esc just cancels; its Ask is on the menu after release.)
+        // (Two-step shows nothing during the drag, so Esc just cancels; its question box opens after release.)
         if (!twoStep && !askArmed && canAsk()) { askArmed = true; showModeTip(lastMouse.x, lastMouse.y); }
         else cancelDrag();
         return;
@@ -698,8 +754,7 @@ window.mm = (() => {
 
     window.addEventListener("keyup", e => {
       held.delete(keyName(e));
-      if (menu) { menuKeyUp(e); return; }
-      if (askBox) { unlockAskWhenTypingKeysUp(); return; }
+      if (askBox) { askKeyUp(e); unlockAskWhenTypingKeysUp(); return; }
       if (pendingNav && pendingNav.name === keyName(e)) {
         const nav = pendingNav;
         pendingNav = null;
@@ -712,13 +767,12 @@ window.mm = (() => {
     window.addEventListener("blur", () => {
       held.clear();
       // Keys released while the window was away never send keyup: drop the half-pressed chord.
-      if (menu) { menu.down.clear(); menu.chord.clear(); renderMenu(); }
+      collapseDock();
       hideTip();
     });
 
     document.addEventListener("mousedown", e => {
       if (askBox && !askBox.contains(e.target)) closeAsk(false);
-      if (menu && !e.composedPath().includes(tip)) closeMenu(false);
       if (e.button === 2 && downInPassage && (e.buttons & 1)) {
         e.preventDefault();
         suppressContext = true;
@@ -737,6 +791,11 @@ window.mm = (() => {
       if (downInPassage) pendingNav = null; // the held letter is choosing a mode, not navigating
       // Shift is a highlight key: don't let Shift+press extend some stale selection.
       if (downInPassage && e.shiftKey) window.getSelection()?.removeAllRanges();
+    });
+
+    document.addEventListener("mouseover", e => {
+      const id = e.target.closest?.("[data-q-anchor]")?.dataset.qAnchor ?? null;
+      if (id !== litAnchor) { litAnchor = id; paintLit(); }
     });
 
     document.addEventListener("contextmenu", e => {
@@ -764,7 +823,7 @@ window.mm = (() => {
 
     document.addEventListener("mouseup", async e => {
       if (e.button !== 0) return;
-      if (menu || swallowMouseup) { swallowMouseup = false; return; } // a click inside the two-step menu
+      if (askBox?.contains(e.target)) return; // a click inside the question box isn't the end of a highlight
       endDragVisuals();
       const started = downInPassage;
       downInPassage = null;
@@ -790,10 +849,9 @@ window.mm = (() => {
       const d = describeSelection(sel.getRangeAt(0));
       if (!d) { paintPreview(null); return; }
       sel.removeAllRanges();
-      if (twoStep) { openMenu(d, e.clientX, e.clientY); return; }
-      if (asking) {
+      if (twoStep || asking) {
         paintPreview(d.range); // keep the phrase lit while the user types
-        openAsk(d.info, e.clientX, e.clientY);
+        openAsk(d.info, e.clientX, e.clientY, twoStep);
         return;
       }
       const modes = activeModes(e);
@@ -826,11 +884,9 @@ window.mm = (() => {
     modeInfo = info || {};
     if (cancelSeconds) cancelWindowMs = cancelSeconds * 1000;
     twoStep = !!twoStepFlow;
-    if (menu) {
-      if (twoStep) {
-        for (const m of [...menu.selected]) if (!(m in hotkeys)) menu.selected.delete(m);
-        renderMenu();
-      } else closeMenu(false);
+    if (askState?.dock) {
+      for (const m of [...askState.selected]) if (!(m in modeInfo)) askState.selected.delete(m);
+      renderDock();
     }
   }
 
@@ -848,33 +904,70 @@ window.mm = (() => {
     } catch (err) { console.error(err); }
   }
 
-  function openAsk(info, x, y) {
+  function openAsk(info, x, y, docked) {
     closeAsk(false);
     const box = document.createElement("div");
-    box.className = "mm-askpop";
-    box.innerHTML = `<div class="k">Ask about <b></b></div>
-      <input type="text" placeholder="Your question…" maxlength="500" />
-      <div class="h"><kbd>Enter</kbd> ask <kbd>Esc</kbd> cancel</div>`;
-    const phrase = info.text.length > 60 ? info.text.slice(0, 60) + "…" : info.text;
-    box.querySelector("b").textContent = "“" + phrase + "”";
+    box.className = "mm-askpop" + (docked ? " docked" : "");
+    box.innerHTML = (docked ? `<div class="mm-ask-dock"></div>` : `<div class="k">Ask about <b></b></div>`)
+      + `<textarea rows="1" maxlength="4000" placeholder="${docked ? "Ask about this…" : "Your question…"}"></textarea>`
+      + `<div class="h"><kbd>Enter</kbd> ${docked ? "ask (empty: explain simply)" : "ask"}`
+      + ` <kbd>Shift</kbd><kbd>Enter</kbd> new line <kbd>Esc</kbd> cancel</div>`;
+    if (!docked) {
+      const phrase = info.text.length > 60 ? info.text.slice(0, 60) + "…" : info.text;
+      box.querySelector("b").textContent = "“" + phrase + "”";
+    }
     document.body.appendChild(box);
-    const w = 360;
-    box.style.left = Math.max(8, Math.min(x - 30, window.innerWidth - w - 12)) + "px";
-    box.style.top = Math.min(y + 18, window.innerHeight - 130) + "px";
-    const input = box.querySelector("input");
-    // A letter still held from the highlight (a mode key) mustn't type into the box: wait until it's released.
-    input.readOnly = true;
+    const input = box.querySelector("textarea");
+    askBox = box;
+    askState = { info, box, input, dock: box.querySelector(".mm-ask-dock"), expanded: false, selected: new Set(), down: new Set(), chord: new Set() };
+
+    box.style.left = Math.max(8, Math.min(x - 30, window.innerWidth - box.offsetWidth - 12)) + "px";
+    box.style.top = (y + 18) + "px";
+    const keepOnScreen = () => {
+      const r = box.getBoundingClientRect();
+      if (r.bottom > window.innerHeight - 8) box.style.top = Math.max(8, window.innerHeight - 8 - r.height) + "px";
+    };
+    // The box grows with the question (up to a point, then scrolls).
+    const grow = () => {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight + 2, Math.round(window.innerHeight * 0.4)) + "px";
+      keepOnScreen();
+    };
+    input.addEventListener("input", () => { grow(); if (askState?.expanded) renderDock(); });
+
+    // A mode chip (collapsed dock) unpacks with it right away; a row (Ctrl held) toggles it.
+    // preventDefault keeps the cursor in the textarea.
+    askState.dock?.addEventListener("mousedown", ev => {
+      ev.preventDefault();
+      const el = ev.target.closest?.("[data-mode]");
+      if (!el) return;
+      if (askState.expanded) { toggleAskMode(el.dataset.mode); renderDock(); }
+      else submitAsk([el.dataset.mode]);
+    });
+
     input.addEventListener("keydown", async ev => {
+      if (ev.defaultPrevented) return; // a mode key, taken by the dock
       if (ev.key === "Escape") { ev.preventDefault(); closeAsk(true); return; }
-      if (ev.key === "Enter" && !ev.isComposing) {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault();
-        const q = input.value.trim();
-        if (!q || input.readOnly) return;
+        if (input.readOnly) return;
+        if (!input.value.trim() && !docked) return; // one-step: the question is the point
+        await submitAsk([]);
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.code === "KeyC" && !input.value && input.selectionStart === input.selectionEnd) {
+        // Nothing typed yet: Ctrl+C copies the highlighted phrase (as read, without KaTeX's hidden text) and closes.
+        ev.preventDefault();
+        const text = info.text;
         closeAsk(false);
-        await sendHighlight(info, [], q);
+        navigator.clipboard.writeText(text).then(() => toast("Copied"), () => toast("Couldn't copy", "bad"));
       }
     });
-    askBox = box;
+
+    renderDock();
+    grow();
+    // A letter still held from the highlight (one-step: a mode key) mustn't type into the box: wait until it's up.
+    input.readOnly = true;
     input.focus();
     unlockAskWhenTypingKeysUp();
   }
@@ -882,7 +975,7 @@ window.mm = (() => {
   function unlockAskWhenTypingKeysUp() {
     if (!askBox) return;
     if ([...held].some(k => !MODIFIERS[k])) return;
-    const input = askBox.querySelector("input");
+    const input = askState.input;
     if (input.readOnly) { input.readOnly = false; input.value = ""; input.focus(); }
   }
 
@@ -890,6 +983,7 @@ window.mm = (() => {
     if (!askBox) return;
     askBox.remove();
     askBox = null;
+    askState = null;
     paintPreview(null);
     if (announce) toast("Highlight cancelled");
   }
@@ -1006,6 +1100,28 @@ window.mm = (() => {
     void el.offsetWidth;
     el.classList.add("flash");
     el.querySelector(".mm-card-head")?.focus({ preventScroll: true });
+  }
+
+  // "New question": the chat page may still be rendering, so try for a moment.
+  function focusComposer() {
+    let tries = 0;
+    const tick = () => {
+      const el = document.querySelector(".mm-composer textarea");
+      if (el) el.focus();
+      else if (tries++ < 25) setTimeout(tick, 40);
+    };
+    setTimeout(tick, 0);
+  }
+
+  function autoGrow(textarea, max) {
+    if (!textarea || textarea.__mmGrow) return;
+    textarea.__mmGrow = true;
+    const grow = () => {
+      textarea.style.height = "auto";
+      textarea.style.height = Math.min(textarea.scrollHeight + 2, max || 320) + "px";
+    };
+    textarea.addEventListener("input", grow);
+    grow();
   }
 
   function scrollToId(id, block) {
@@ -1213,6 +1329,6 @@ window.mm = (() => {
   return {
     init, configure, refresh, setGlossary, toast, scrollToAnchor, scrollToId, download, copy, captureHotkey,
     prettyBinding, initComposer, setMentionOpen, stripMentionToken, setValue, getValue, forgetTrigger,
-    speechSupport, voices, speak, stopSpeaking, listen, stopListening, submitOnEnter,
+    speechSupport, voices, speak, stopSpeaking, listen, stopListening, submitOnEnter, focusComposer, autoGrow,
   };
 })();

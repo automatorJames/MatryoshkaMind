@@ -40,9 +40,11 @@ public class ThemeTests
         {
             Assert.Contains($"::highlight(mm-a{d})", css);
             Assert.Contains($"::highlight(mm-c{d})", css);
+            Assert.Contains($"::highlight(mm-h{d})", css);
         }
         Assert.Contains("::highlight(mm-preview)", css);
-        Assert.Contains("rgba(232,70,58,.2)", css); // ::highlight can't use var(), so tints are baked in
+        Assert.Contains("::highlight(mm-a1){text-decoration:underline 2px #e8463a", css); // at rest: underline only
+        Assert.Contains("::highlight(mm-h1){background-color:rgba(232,70,58,.3)", css);    // ::highlight can't use var(), so tints are baked in
     }
 
     [Fact]

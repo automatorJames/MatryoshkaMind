@@ -2,6 +2,7 @@
 @inject SessionStore Store
 @inject NavigationManager Nav
 @inject SettingsService Settings
+@inject IJSRuntime JS
 
 <aside class="mm-sidebar">
     <div class="mm-brand">
@@ -106,7 +107,12 @@
         });
     }
 
-    private void NewSession() => Nav.NavigateTo("/");
+    private async Task NewSession()
+    {
+        Nav.NavigateTo("/");
+        // The chat page is reused across sessions, so its composer doesn't re-focus itself.
+        try { await JS.InvokeVoidAsync("mm.focusComposer"); } catch (JSException) { /* page not ready */ }
+    }
 
     private void ToggleCollapsed() => Settings.Update(s => s.SidebarCollapsed = !s.SidebarCollapsed);
 

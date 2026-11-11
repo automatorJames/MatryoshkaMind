@@ -345,7 +345,7 @@ public sealed partial class Engine(
             Model = s.ExpansionModel,
             Effort = s.ExpansionEffort,
             SystemPrompt = Prompts.ExpansionSystem(modes, p.AskText, profile.Read(), glossary.KnownForPrompt(), s.Theme),
-            Prompt = Prompts.ExpansionUserMessage(g, anchor),
+            Prompt = Prompts.ExpansionUserMessage(g, anchor, p.AskText),
         };
         var r = await StreamIntoAsync(g, p, req, ct);
         if (r is null || p.Status != PassageStatus.Done) return;
