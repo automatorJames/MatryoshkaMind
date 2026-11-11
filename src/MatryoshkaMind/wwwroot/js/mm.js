@@ -161,9 +161,25 @@ window.mm = (() => {
       }
     }
 
-    // Snap outward to word boundaries…
-    while (so > 0 && WORD.test(sText[so - 1])) so--;
-    while (eo < eText.length && WORD.test(eText[eo])) eo++;
+    // Snap outward to word boundaries, but only from inside a word: an edge sitting exactly on a boundary (a drag
+    // that ends just as the next word begins) mustn't pull in the neighbour. An edge that only catches one letter
+    // of a neighbouring word is overshoot too, as long as something else is selected (one word on its own is fine).
+    const isW = c => c !== undefined && WORD.test(c);
+    const hasWord = s => [...s].some(isW);
+    const runAfter = (t, i, max) => { let k = 0; while (i + k < max && isW(t[i + k])) k++; return k; };
+    const runBefore = (t, i, min) => { let k = 0; while (i - k > min && isW(t[i - k - 1])) k++; return k; };
+    {
+      const k = runAfter(sText, so, sb === eb ? eo : sText.length);
+      const rest = sb === eb ? sText.slice(so + k, eo) : sText.slice(so + k) + eText.slice(0, eo);
+      if (k === 1 && isW(sText[so - 1]) && hasWord(rest)) so += k;
+      else if (k > 0) while (so > 0 && isW(sText[so - 1])) so--;
+    }
+    {
+      const k = runBefore(eText, eo, sb === eb ? so : 0);
+      const rest = sb === eb ? eText.slice(so, eo - k) : sText.slice(so) + eText.slice(0, eo - k);
+      if (k === 1 && isW(eText[eo]) && hasWord(rest)) eo -= k;
+      else if (k > 0) while (eo < eText.length && isW(eText[eo])) eo++;
+    }
     // …then trim whitespace/punctuation at the edges.
     while (so < sText.length && /[\s.,;:!?)\]}"”’'*·—–-]/u.test(sText[so]) && !(sb === eb && so >= eo)) so++;
     while (eo > 0 && /[\s,;:(\[{"“‘'*·—–-]/u.test(eText[eo - 1]) && !(sb === eb && eo <= so)) eo--;
@@ -890,17 +906,52 @@ window.mm = (() => {
     }
   }
 
+  // Scrolls so `el` sits at the top of the conversation. Animated by hand rather than with a smooth
+  // scrollIntoView, which Chrome abandons part-way when the layout shifts under it (an answer starting to stream
+  // in, marks repainting): this re-aims every frame. The user scrolling or pressing a key takes over.
+  function glideToTop(el, margin = 14) {
+    const sc = el.closest(".mm-scroll");
+    if (!sc) { el.scrollIntoView({ block: "start" }); return; }
+    const t0 = performance.now(), dur = calm() ? 0 : 450, from = sc.scrollTop;
+    let stopped = false;
+    const stop = () => { stopped = true; };
+    sc.addEventListener("wheel", stop, { passive: true });
+    sc.addEventListener("touchstart", stop, { passive: true });
+    window.addEventListener("keydown", stop);
+    const prevBehavior = sc.style.scrollBehavior;
+    sc.style.scrollBehavior = "auto"; // the stylesheet's smooth scrolling would fight each step
+    const done = () => {
+      sc.style.scrollBehavior = prevBehavior;
+      sc.removeEventListener("wheel", stop);
+      sc.removeEventListener("touchstart", stop);
+      window.removeEventListener("keydown", stop);
+    };
+    const step = now => {
+      if (stopped || !el.isConnected) return done();
+      const max = sc.scrollHeight - sc.clientHeight;
+      const target = Math.max(0, Math.min(max, sc.scrollTop + el.getBoundingClientRect().top - sc.getBoundingClientRect().top - margin));
+      const p = dur ? Math.min(1, (now - t0) / dur) : 1;
+      sc.scrollTop = from + (target - from) * (1 - Math.pow(1 - p, 3));
+      if (p < 1) requestAnimationFrame(step); else done();
+    };
+    requestAnimationFrame(step);
+  }
+
   async function sendHighlight(info, modes, askText) {
     try {
       const res = await dotnet.invokeMethodAsync("OnHighlight", { ...info, modes, askText });
       if (res && res.started) lastTrigger = { passageId: res.passageId, anchorId: res.anchorId, newAnchor: res.newAnchor, text: info.text, time: Date.now() };
-      if (res) setTimeout(() => {
-        const el = document.querySelector(`.mm-card[data-anchor="${res.anchorId}"]`);
-        if (el) {
-          const r = el.getBoundingClientRect();
-          if (r.top > window.innerHeight - 80 || r.bottom < 0) el.scrollIntoView({ block: "center", behavior: "smooth" });
-        }
-      }, 80);
+      // Bring the card the answer goes into to the top of the view, so the answer has room to arrive. The card may
+      // not have rendered yet, so look for it a few times.
+      if (res) {
+        let tries = 0;
+        const go = () => {
+          const el = document.querySelector(`.mm-card[data-anchor="${res.anchorId}"]`);
+          if (el) glideToTop(el);
+          else if (++tries < 25) setTimeout(go, 80);
+        };
+        setTimeout(go, 80);
+      }
     } catch (err) { console.error(err); }
   }
 
@@ -1125,7 +1176,11 @@ window.mm = (() => {
   }
 
   function scrollToId(id, block) {
-    document.getElementById(id)?.scrollIntoView({ block: block || "start", behavior: "smooth" });
+    const el = document.getElementById(id);
+    if (!el) return;
+    // Something inside the conversation going to the top (a new turn, whose answer streams in below it): glide.
+    if ((block || "start") === "start" && el.parentElement?.closest(".mm-scroll")) glideToTop(el);
+    else el.scrollIntoView({ block: block || "start", behavior: "smooth" });
   }
 
   function download(name, content, type) {
