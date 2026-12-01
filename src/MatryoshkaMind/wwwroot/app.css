@@ -499,7 +499,7 @@ a.mm-doc::before { content: "❧"; color: var(--gold); }
 a.mm-doc:hover { background: color-mix(in srgb, var(--teal) 20%, transparent); }
 
 /* hljs, in lacquer colours */
-.hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: color-mix(in oklab, var(--vermilion), white 35%); }
+.hljs-keyword, .hljs-selector-tag, .hljs-name, .hljs-built_in { color: color-mix(in oklab, var(--vermilion), white 35%); }
 .hljs-string, .hljs-attr { color: color-mix(in oklab, var(--jade), white 30%); }
 .hljs-number, .hljs-literal { color: color-mix(in oklab, var(--gold), white 20%); }
 .hljs-comment { color: var(--faint); font-style: italic; }

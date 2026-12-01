@@ -146,6 +146,7 @@ public class ConversationTests
 
         var plain = Prompts.ExpansionUserMessage(g, inner, null, [app]);
         Assert.Contains("read_code_file", plain);
+        Assert.Contains("fenced code block", plain);
         Assert.DoesNotContain("no longer pinned", plain);
         Assert.EndsWith("Unpack the highlighted phrase now.", plain.TrimEnd()); // the task still comes last
         Assert.Contains("read_code_file", Prompts.ExpansionUserMessage(g, inner, "Why?", [app]));

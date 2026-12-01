@@ -185,6 +185,7 @@ public sealed class CodeTests : IDisposable
         {
             Assert.Contains("- App", msg);
             Assert.Contains("read_code_file", msg);
+            Assert.Contains("fenced code block", msg);
             Assert.DoesNotContain("No longer pinned", msg);
         }
         var after = Prompts.RootFollowUpMessage(g, second, null, [], []);

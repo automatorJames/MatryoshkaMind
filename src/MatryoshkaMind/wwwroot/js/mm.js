@@ -647,6 +647,11 @@ window.mm = (() => {
       });
     }
     if (window.hljs) {
+      if (!hljs.getLanguage("razor")) {
+        // No grammar of their own: coloured as the nearest thing (Razor's C# parts stay plain).
+        hljs.registerAliases(["razor", "cshtml", "xaml", "csproj", "slnx"], { languageName: "xml" });
+        hljs.registerAliases(["jsonc"], { languageName: "json" });
+      }
       document.querySelectorAll(".mm-passage pre code:not([data-mm])").forEach(el => {
         el.dataset.mm = "1";
         try { hljs.highlightElement(el); } catch { }
