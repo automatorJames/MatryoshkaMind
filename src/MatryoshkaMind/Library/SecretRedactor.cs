@@ -21,6 +21,34 @@ public static partial class SecretRedactor
         return text;
     }
 
+    /// <summary>
+    /// The same net for source code. There, "token = cancellationToken" is logic rather than a secret, so only quoted
+    /// literals (and bare values in .env-style KEY=value lines) are masked. Line numbering is preserved.
+    /// </summary>
+    public static string RedactCode(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        text = PrivateKeyBlock().Replace(text, m => "[redacted private key]" + new string('\n', m.Value.Count(c => c == '\n')));
+        text = QuotedSecret().Replace(text, m => m.Groups["k"].Value + Mask + m.Groups["q"].Value);
+        text = EnvSecret().Replace(text, m => m.Groups["k"].Value + Mask);
+        text = ConnStringInCode().Replace(text, m => m.Groups["k"].Value + Mask);
+        text = KnownTokenShapes().Replace(text, Mask);
+        text = UrlCredentials().Replace(text, m => m.Groups["scheme"].Value + Mask + "@");
+        return text;
+    }
+
+    // apiKey = "abc" / "DbPassword": "x" / client_secret='y' / password="z" (XML attribute)
+    [GeneratedRegex(@"(?<k>(?:password|passwd|passphrase|pwd|secret|api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|token)[""']?[ \t]*(?::|=(?!=))[ \t]*@?(?<q>[""']))[^""'\r\n]{4,}\k<q>", RegexOptions.IgnoreCase)]
+    private static partial Regex QuotedSecret();
+
+    // DB_PASSWORD=hunter2 (a whole line: an upper-case name and no spaces around the equals sign)
+    [GeneratedRegex(@"(?<k>^[ \t]*(?:export[ \t]+)?[A-Z0-9_]*(?:PASSWORD|PASSWD|PWD|SECRET|API_?KEY|ACCESS_?KEY|TOKEN)=)[^\s""'$][^\r\n]*", RegexOptions.Multiline)]
+    private static partial Regex EnvSecret();
+
+    // "Server=x;Password=hunter2;…" and "…;AccountKey=abc"
+    [GeneratedRegex(@"(?<k>[;""'][ ]*(?:Password|Pwd|AccountKey|SharedAccessKey)[ ]*=[ ]*)[^;""'\r\n]+", RegexOptions.IgnoreCase)]
+    private static partial Regex ConnStringInCode();
+
     [GeneratedRegex(@"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----")]
     private static partial Regex PrivateKeyBlock();
 

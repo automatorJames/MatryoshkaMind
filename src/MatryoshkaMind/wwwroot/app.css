@@ -235,6 +235,7 @@ kbd {
 }
 .mm-side-link .i { width: 22px; text-align: center; color: var(--gold); font-size: 1.05rem; }
 .mm-side-link .i.aa { font-family: var(--serif, Georgia, serif); font-style: italic; font-size: .92rem; letter-spacing: -.02em; }
+.mm-side-link .i.code, .mm-panel h2 .g.code { font: 600 .72rem var(--mono); letter-spacing: -.08em; }
 .mm-side-link:hover, .mm-side-link.active { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
 
 .sidebar-collapsed .mm-brand-name,
@@ -846,6 +847,10 @@ a.mm-doc:hover { background: color-mix(in srgb, var(--teal) 20%, transparent); }
     background: color-mix(in srgb, var(--teal) 14%, transparent); border: 1px solid color-mix(in srgb, var(--teal) 40%, transparent);
     color: color-mix(in oklab, var(--teal), white 40%); font-size: .82rem;
 }
+.mm-ref.repo { background: color-mix(in srgb, var(--gold) 12%, transparent); border-color: color-mix(in srgb, var(--gold) 40%, transparent); color: color-mix(in oklab, var(--gold), white 40%); }
+.mm-ref.repo .g { font: 600 .72rem var(--mono); color: var(--gold); }
+.mm-ref.missing { opacity: .55; text-decoration: line-through; }
+.mm-q-docs .mm-ref { padding-right: .6rem; }
 .mm-ref button { border: none; background: none; color: var(--muted); padding: 0 4px; }
 .mm-mentions {
     position: absolute; bottom: calc(100% + 8px); left: 12px; right: 12px; z-index: 20;
@@ -1216,6 +1221,8 @@ a.mm-doc:hover { background: color-mix(in srgb, var(--teal) 20%, transparent); }
 .mm-hit { padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, .18); border: 1px solid var(--line); }
 .mm-hit-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .mm-hit-head .m { color: var(--faint); font-size: .76rem; }
+.mm-repo { display: flex; align-items: center; gap: 12px; }
+.mm-repo-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mm-hit .snip { margin: 4px 0 0; font-size: .86rem; color: var(--muted); }
 .mm-hit .snip mark { background: color-mix(in srgb, var(--gold) 25%, transparent); color: var(--text); border-radius: 3px; padding: 0 2px; }
 .mm-hit .sum { margin: 4px 0 0; font-size: .86rem; }

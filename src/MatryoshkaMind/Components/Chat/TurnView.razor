@@ -9,6 +9,7 @@
     var all = Ctx.Graph.AnchorsInTurn(Turn).ToList();
     var understood = all.Count(a => a.Understood);
     var refs = Turn.DocRefsJson is { } j ? JsonSerializer.Deserialize<List<DocRef>>(j) ?? [] : [];
+    var repos = RepoRef.Read(Turn.CodeReposJson);
     var busy = answer?.IsBusy == true || refold?.IsBusy == true;
 }
 
@@ -26,9 +27,10 @@
         else
         {
             <div class="mm-q-text">@Turn.Question</div>
-            @if (refs.Count > 0)
+            @if (refs.Count > 0 || repos.Count > 0)
             {
                 <div class="mm-q-docs">
+                    @foreach (var repo in repos) { <span class="mm-ref repo" title="@repo.Path"><span class="g">&lt;/&gt;</span> @repo.Name</span> }
                     @foreach (var d in refs) { <a class="mm-doc" data-doc="@d.Id" href="#">@d.Name</a> }
                 </div>
             }

@@ -49,6 +49,8 @@ The **Glossary** collects every short phrase you've unpacked; those terms get a 
 - **Usage bar** mirrors the terminal status line: model · effort · ctx% · cost-weighted tokens (session + this round) · 5h% ↺ · 7d% ↺ · projected weekly burn, read from Claude Code's `rate_limit_event`s.
 - **Library.** Configured folders are indexed locally (SQLite FTS5, `Library/`) for .txt/.md/.docx/.doc (and optionally text PDFs), with wildcard exclusions and secret redaction. Claude reaches it through an in-process MCP server (localhost-only, per-launch bearer token): `search_library`, `read_document`, `list_documents`, `library_overview`, and `save_note`, which can only *create* Markdown files in the `MatryoshkaMind` subfolder of the first library folder. Opt-in, budget-capped AI summaries and an editable "About me" profile (draftable from library statistics) improve recall and help MM speak in your terms.
 
+- **Code.** Set a source directory in Settings, and the **Code** page lists the repos under it. Sending one to the chat pins it as a chip: until the chip is closed, each question tells Claude to refer to the relevant files, through read-only MCP tools (`list_code_files`, `search_code`, `read_code_file`, in `Code/`). Each run gets a grant for just the repos pinned to its chat; git-ignored and excluded files are out of reach and likely secrets are masked. Highlights stay tool-less: they work from the answer's text.
+
 ## Tests
 
 ```powershell

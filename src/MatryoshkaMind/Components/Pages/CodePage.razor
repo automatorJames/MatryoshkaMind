@@ -1,0 +1,113 @@
+@page "/code"
+@implements IDisposable
+@inject RepoCatalog Repos
+@inject ChatPins Pins
+@inject SessionStore Store
+@inject SettingsService Settings
+@inject NavigationManager Nav
+
+<PageTitle>Code · MatryoshkaMind</PageTitle>
+
+<div class="mm-page">
+    <header class="mm-page-head">
+        <h1>Code</h1>
+        <p>Your repos. Send one to the chat and MatryoshkaMind reads its files (read-only) to answer your questions about it.</p>
+    </header>
+
+    <section class="mm-panel">
+        @if (!Settings.Current.CodeEnabled || string.IsNullOrEmpty(Settings.Current.CodeDirectory))
+        {
+            <p>No source directory is enabled. <a href="/settings#code">Set one in Settings</a>.</p>
+        }
+        else if (!Repos.IsConfigured)
+        {
+            <p>The source directory <code>@Settings.Current.CodeDirectory</code> can't be found. <a href="/settings#code">Change it in Settings</a>.</p>
+        }
+        else
+        {
+            <div class="mm-row">
+                <input class="grow" placeholder="Filter repos…" aria-label="Filter repos" @bind="filter" @bind:event="oninput" />
+                <button class="mm-btn small ghost" @onclick="LoadAsync" disabled="@loading">Refresh</button>
+            </div>
+            <p class="mm-hint">
+                @if (loading) { <span><span class="mm-spin"></span> Looking for repos in @Settings.Current.CodeDirectory…</span> }
+                else { <span>@Shown.Count of @repos.Count in @Settings.Current.CodeDirectory</span> }
+                @if (chat is not null) { <span> · sending to “@Prompts.Truncate(chat.Session.Title, 60)”</span> }
+                else { <span> · sending to a new question</span> }
+            </p>
+            <div class="mm-hits">
+                @foreach (var r in Shown)
+                {
+                    var pinned = Pinned.Any(p => Same(p, r));
+                    <div class="mm-hit mm-repo" @key="r.Path">
+                        <div class="mm-repo-text">
+                            <div class="mm-hit-head">
+                                <b title="@r.Path">@r.Name</b>
+                                @if (r.Branch is not null) { <span class="mm-badge">@r.Branch</span> }
+                                else if (!r.IsGit) { <span class="m">not a git repo</span> }
+                            </div>
+                            <span class="mm-hint">last active @r.LastActivity.ToString("yyyy-MM-dd")</span>
+                        </div>
+                        @if (chat is not null)
+                        {
+                            <button class="mm-link-btn" title="Start a new question about this repo" @onclick="() => SendNew(r)">new question</button>
+                        }
+                        <button class="mm-btn small" @onclick="() => Send(r)">@(pinned ? "In chat ✓" : "Send to chat")</button>
+                    </div>
+                }
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private List<RepoInfo> repos = [];
+    private SessionGraph? chat;
+    private string filter = "";
+    private bool loading;
+
+    private List<RepoRef> Pinned => chat is null ? Pins.Draft : RepoRef.Read(chat.Session.CodeReposJson);
+
+    private List<RepoInfo> Shown => repos.Where(r => r.Name.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private static bool Same(RepoRef a, RepoInfo b) => a.Path.Equals(b.Path, StringComparison.OrdinalIgnoreCase);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Settings.Changed += OnSettings;
+        chat = Pins.CurrentSessionId is Guid id ? await Store.LoadAsync(id) : null;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        StateHasChanged();
+        repos = await Task.Run(Repos.List);
+        loading = false;
+    }
+
+    private void OnSettings(AppSettings _) => InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+
+    private async Task Send(RepoInfo r)
+    {
+        // The chat may have been deleted from the sidebar while this page was open.
+        if (chat is not null) chat = await Store.LoadAsync(chat.Session.Id);
+        if (chat is null) { SendNew(r); return; }
+        var pins = RepoRef.Read(chat.Session.CodeReposJson);
+        if (!pins.Any(p => Same(p, r)))
+        {
+            pins.Add(r.Ref);
+            await Store.SetCodeReposAsync(chat, pins);
+        }
+        Nav.NavigateTo($"/s/{chat.Session.Id}");
+    }
+
+    private void SendNew(RepoInfo r)
+    {
+        if (!Pins.Draft.Any(p => Same(p, r))) Pins.Draft.Add(r.Ref);
+        Nav.NavigateTo("/");
+    }
+
+    public void Dispose() => Settings.Changed -= OnSettings;
+}

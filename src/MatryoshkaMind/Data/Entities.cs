@@ -25,6 +25,9 @@ public sealed class Session
     public string RootModel { get; set; } = "";
     public string RootEffort { get; set; } = "";
 
+    /// <summary>JSON array of {Name,Path}: repos pinned to this chat, until the user closes their chips.</summary>
+    public string? CodeReposJson { get; set; }
+
     // usage, mirroring the terminal status line
     public double WeightedTokens { get; set; }
     public double RoundTokens { get; set; }
@@ -40,6 +43,8 @@ public sealed class Turn
     public string Question { get; set; } = "";
     /// <summary>JSON array of {id,name} library documents the user @-mentioned.</summary>
     public string? DocRefsJson { get; set; }
+    /// <summary>JSON array of {Name,Path}: the pinned repos this answer could read.</summary>
+    public string? CodeReposJson { get; set; }
     public Guid AnswerPassageId { get; set; }
     public Guid? RefoldPassageId { get; set; }
     public bool ShowRefold { get; set; }

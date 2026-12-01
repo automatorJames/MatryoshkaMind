@@ -2,11 +2,17 @@
 @inject IJSRuntime JS
 @inject LibraryIndex Library
 @inject SettingsService Settings
+@inject RepoCatalog Catalog
 
 <div class="mm-composer @(Busy ? "busy" : "")">
-    @if (refs.Count > 0)
+    @if (refs.Count > 0 || Repos.Count > 0)
     {
         <div class="mm-refs">
+            @foreach (var repo in Repos)
+            {
+                var ok = Catalog.IsAvailable(repo);
+                <span class="mm-ref repo @(ok ? "" : "missing")" title="@(ok ? $"{repo.Path} — answers refer to this repo until you close this" : $"{repo.Path} isn't available (see Settings → Code)")"><span class="g">&lt;/&gt;</span> @repo.Name <button @onclick="() => OnUnpin.InvokeAsync(repo)" title="Remove" aria-label="Remove @repo.Name">✕</button></span>
+            }
             @foreach (var r in refs)
             {
                 <span class="mm-ref">▥ @r.Name <button @onclick="() => refs.Remove(r)" title="Remove">✕</button></span>
@@ -74,6 +80,9 @@
     [Parameter] public bool Busy { get; set; }
     [Parameter] public bool HasTurns { get; set; }
     [Parameter] public EventCallback<(string text, List<DocRef> refs)> OnSubmit { get; set; }
+    /// <summary>Repos pinned to the chat. Unlike cited documents they stay until closed.</summary>
+    [Parameter] public IReadOnlyList<RepoRef> Repos { get; set; } = [];
+    [Parameter] public EventCallback<RepoRef> OnUnpin { get; set; }
     [Parameter] public EventCallback OnStop { get; set; }
 
     private ElementReference box;

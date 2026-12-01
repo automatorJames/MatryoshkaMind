@@ -13,8 +13,9 @@ public static class SchemaUpgrade
     /// <summary>
     /// 1: guidance modes stored as ids (Passages.ModeIds/ModeLabel/ModeGlyph) instead of an int of flags.
     /// 2: Turns.ClaudeSessionId, the saved conversation snapshot each root turn continues from.
+    /// 3: Sessions.CodeReposJson and Turns.CodeReposJson, the repos pinned to a chat and those an answer could read.
     /// </summary>
-    public const int Current = 2;
+    public const int Current = 3;
 
     public static async Task RunAsync(DbConnection conn, string dbPath, bool freshlyCreated, ILogger? log = null)
     {
@@ -35,6 +36,7 @@ public static class SchemaUpgrade
         await using var tx = await conn.BeginTransactionAsync();
         if (version < 1) await ToV1Async(conn, tx);
         if (version < 2) await ToV2Async(conn, tx);
+        if (version < 3) await ToV3Async(conn, tx);
         await tx.CommitAsync();
         await ExecAsync(conn, $"PRAGMA user_version = {Current}");
     }
@@ -80,6 +82,17 @@ public static class SchemaUpgrade
         var columns = await ColumnsAsync(conn, tx, "Turns");
         if (columns.Count > 0 && !columns.Contains("ClaudeSessionId"))
             await ExecAsync(conn, "ALTER TABLE Turns ADD COLUMN ClaudeSessionId TEXT NULL", tx);
+    }
+
+    // v2 → v3: pinned repos.
+    private static async Task ToV3Async(DbConnection conn, DbTransaction tx)
+    {
+        foreach (var table in new[] { "Sessions", "Turns" })
+        {
+            var columns = await ColumnsAsync(conn, tx, table);
+            if (columns.Count > 0 && !columns.Contains("CodeReposJson"))
+                await ExecAsync(conn, $"ALTER TABLE {table} ADD COLUMN CodeReposJson TEXT NULL", tx);
+        }
     }
 
     /// <summary>The pre-v1 flag encoding → (canonical ids, label, glyph), using the built-in mode defaults.</summary>

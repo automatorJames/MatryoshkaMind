@@ -1,4 +1,5 @@
 using MatryoshkaMind.Claude;
+using MatryoshkaMind.Code;
 using MatryoshkaMind.Components;
 using MatryoshkaMind.Core;
 using MatryoshkaMind.Data;
@@ -52,9 +53,15 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<SummaryWorker>());
 builder.Services.AddSingleton<NotesService>();
 builder.Services.AddSingleton<ProfileService>();
 
+builder.Services.AddSingleton<RepoCatalog>();
+builder.Services.AddSingleton<CodeReader>();
+builder.Services.AddScoped<ChatPins>(); // one per browser tab (circuit)
+builder.Services.AddHttpContextAccessor(); // the code tools read their run's grant from the request
+
 builder.Services.AddMcpServer(o => o.ServerInfo = new() { Name = "matryoshka-library", Version = "1.0" })
     .WithHttpTransport(o => o.Stateless = true)
-    .WithTools<LibraryTools>();
+    .WithTools<LibraryTools>()
+    .WithTools<CodeTools>();
 
 var app = builder.Build();
 

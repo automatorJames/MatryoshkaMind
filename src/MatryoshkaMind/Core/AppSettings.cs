@@ -51,6 +51,17 @@ public sealed class AppSettings
     /// <summary>If set, files last modified before this (local) date are left out of the library.</summary>
     public DateTime? LibraryModifiedAfter { get; set; }
 
+    // ---- code ---------------------------------------------------------------
+    public bool CodeEnabled { get; set; } = true;
+    /// <summary>The folder that holds the user's repos; empty = not set up.</summary>
+    public string CodeDirectory { get; set; } = "";
+    /// <summary>Also list the folder's direct subfolders that aren't git repos.</summary>
+    public bool CodeIncludeNonGit { get; set; } = true;
+    /// <summary>Separate from the library's: there "*password*" hides notes, here it would hide PasswordHasher.cs.</summary>
+    public List<string> CodeExclusionPatterns { get; set; } =
+        [".git", ".vs", ".idea", "bin", "obj", "node_modules", ".venv", "__pycache__", ".env", ".env.*", "secrets.json", "*.key", "*.pem", "*.pfx", "*.p12", "id_rsa*", "id_ed25519*"];
+    public int CodeMaxFileSizeKb { get; set; } = 1024;
+
     // ---- opt-in AI summaries --------------------------------------------------
     public bool AiSummariesEnabled { get; set; }
     /// <summary>Cost-weighted tokens per local day (same weighting as the usage bar).</summary>

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using MatryoshkaMind.Claude;
+using MatryoshkaMind.Code;
 using MatryoshkaMind.Data;
 using MatryoshkaMind.Library;
 
@@ -41,6 +42,7 @@ public sealed partial class Engine(
     SettingsService settings,
     GlossaryService glossary,
     ProfileService profile,
+    RepoCatalog repoCatalog,
     ILogger<Engine> log)
 {
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _jobs = new();
@@ -129,6 +131,15 @@ public sealed partial class Engine(
         var knownTerms = glossary.KnownForPrompt();
         var libraryOn = s.LibraryEnabled && s.LibraryDirectories.Count > 0;
 
+        // The chat's chips as they are now, for a regenerate too: what's pinned is what gets read.
+        var repos = RepoRef.Read(g.Session.CodeReposJson).Where(repoCatalog.IsAvailable).ToList();
+        if (RepoRef.Write(repos) is var reposJson && reposJson != turn.CodeReposJson)
+        {
+            turn.CodeReposJson = reposJson;
+            await store.SaveAsync(turn);
+            g.Notify();
+        }
+
         ClaudeRequest Request(string? resumeFrom) => new()
         {
             Purpose = "root",
@@ -136,9 +147,10 @@ public sealed partial class Engine(
             Effort = g.Session.RootEffort,
             SystemPrompt = Prompts.RootSystem(profile.Read(), libraryOn, s.RootCanUseWeb, s.NotesFolderName, s.Theme),
             Prompt = resumeFrom is null
-                ? Prompts.RootUserMessage(g, turn, docRefs, knownTerms)
-                : Prompts.RootFollowUpMessage(g, turn, docRefs, knownTerms),
+                ? Prompts.RootUserMessage(g, turn, docRefs, knownTerms, repos)
+                : Prompts.RootFollowUpMessage(g, turn, docRefs, knownTerms, repos),
             LibraryTools = libraryOn,
+            CodeRepos = repos,
             WebTools = s.RootCanUseWeb,
             Persist = true,
             ResumeSessionId = resumeFrom,
@@ -680,6 +692,9 @@ public sealed partial class Engine(
             "read_document" => "Reading a document from your library",
             "list_documents" => "Browsing your library",
             "library_overview" => "Surveying your library",
+            CodeTools.ListName => "Looking through the repo",
+            CodeTools.SearchName => $"Searching the code for{detail}",
+            CodeTools.ReadName => $"Reading{detail}",
             "save_note" => $"Saving a note{detail}",
             "WebSearch" or "web_search" => $"Searching the web for{detail}",
             "WebFetch" or "web_fetch" => $"Reading{detail}",

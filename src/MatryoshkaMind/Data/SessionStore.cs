@@ -1,3 +1,4 @@
+using MatryoshkaMind.Code;
 using MatryoshkaMind.Core;
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
@@ -98,6 +99,14 @@ public sealed class SessionStore(IDbContextFactory<MmDb> dbFactory, AppPaths pat
             await db.SaveChangesAsync();
         }
         finally { _write.Release(); }
+    }
+
+    /// <summary>Pins exactly these repos to the chat.</summary>
+    public async Task SetCodeReposAsync(SessionGraph g, IReadOnlyCollection<RepoRef> repos)
+    {
+        g.Session.CodeReposJson = RepoRef.Write(repos);
+        await SaveAsync(g.Session);
+        g.Notify();
     }
 
     public async Task DeleteNodesAsync(IEnumerable<Guid> anchorIds, IEnumerable<Guid> passageIds)

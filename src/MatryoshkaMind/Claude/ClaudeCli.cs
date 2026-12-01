@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using MatryoshkaMind.Code;
 using MatryoshkaMind.Core;
 
 namespace MatryoshkaMind.Claude;
@@ -13,6 +14,8 @@ public sealed class ClaudeRequest
     public string? Effort { get; init; }
     /// <summary>Give the run the library MCP tools (and web tools, if allowed).</summary>
     public bool LibraryTools { get; init; }
+    /// <summary>Repos the run may read through the code MCP tools (none = no code tools).</summary>
+    public IReadOnlyList<RepoRef> CodeRepos { get; init; } = [];
     public bool WebTools { get; init; }
     public string Purpose { get; init; } = "run";
     /// <summary>Save the conversation (a Claude Code transcript) so a later run can continue it.</summary>
@@ -51,6 +54,7 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
     public async Task<ClaudeRunResult> RunAsync(ClaudeRequest req, Action<ClaudeEvent>? onEvent, CancellationToken ct)
     {
         var result = new ClaudeRunResult();
+        using var grant = req.CodeRepos.Count > 0 && mcp.IsReady ? mcp.Grant(req.CodeRepos) : null;
         var promptFile = Path.Combine(paths.PromptDir, $"{req.Purpose}-{Guid.NewGuid():N}.txt");
         await File.WriteAllTextAsync(promptFile, req.SystemPrompt, ct);
 
@@ -71,7 +75,7 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
         psi.Environment.Remove("CLAUDECODE");
         psi.Environment.Remove("CLAUDE_CODE_ENTRYPOINT");
 
-        foreach (var a in BuildArgs(req, promptFile)) psi.ArgumentList.Add(a);
+        foreach (var a in BuildArgs(req, promptFile, grant?.ConfigFile)) psi.ArgumentList.Add(a);
 
         using var proc = new Process { StartInfo = psi };
         var stderr = new StringBuilder();
@@ -166,7 +170,7 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
         return configured; // let Process.Start report it
     }
 
-    private IEnumerable<string> BuildArgs(ClaudeRequest req, string promptFile)
+    private IEnumerable<string> BuildArgs(ClaudeRequest req, string promptFile, string? codeConfig)
     {
         yield return "-p";
         yield return "--output-format"; yield return "stream-json";
@@ -201,10 +205,18 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
         if (req.WebTools) { builtIn.Add("WebSearch"); builtIn.Add("WebFetch"); allowed.AddRange(["WebSearch", "WebFetch"]); }
         yield return "--tools"; yield return string.Join(",", builtIn);
 
-        if (req.LibraryTools && mcp.IsReady)
+        // One MCP server has both tool families; a family the run wasn't given is removed from its sight.
+        var library = req.LibraryTools && mcp.IsReady;
+        if (library || codeConfig is not null)
         {
-            yield return "--mcp-config"; yield return paths.McpConfigFile;
-            allowed.Add("mcp__" + McpEndpoint.ServerName);
+            const string prefix = "mcp__" + McpEndpoint.ServerName;
+            yield return "--mcp-config"; yield return codeConfig ?? paths.McpConfigFile;
+            allowed.Add(prefix);
+            if (!library || codeConfig is null)
+            {
+                yield return "--disallowedTools";
+                yield return string.Join(",", (library ? CodeTools.Names : MatryoshkaMind.Library.LibraryTools.Names).Select(n => $"{prefix}__{n}"));
+            }
         }
         if (allowed.Count > 0) { yield return "--allowedTools"; yield return string.Join(",", allowed); }
     }
@@ -383,7 +395,7 @@ public sealed class ClaudeCli(AppPaths paths, SettingsService settings, UsageSer
             try
             {
                 using var d = JsonDocument.Parse(json);
-                foreach (var key in new[] { "query", "url", "doc_id", "title", "name_contains" })
+                foreach (var key in new[] { "query", "pattern", "path", "url", "doc_id", "title", "name_contains", "folder", "glob" })
                     if (d.RootElement.TryGetProperty(key, out var v))
                         return v.ValueKind == JsonValueKind.String ? v.GetString() : v.GetRawText();
             }

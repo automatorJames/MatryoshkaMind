@@ -9,6 +9,8 @@ namespace MatryoshkaMind.Library;
 [McpServerToolType]
 public sealed class LibraryTools(LibraryIndex index, SettingsService settings, NotesService notes, ProfileService profile)
 {
+    public static readonly string[] Names = ["search_library", "read_document", "list_documents", "library_overview", "save_note"];
+
     private string Clean(string s) => settings.Current.RedactSecrets ? SecretRedactor.Redact(s) : s;
 
     [McpServerTool(Name = "search_library", ReadOnly = true)]
