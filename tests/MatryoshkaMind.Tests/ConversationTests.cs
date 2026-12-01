@@ -137,6 +137,25 @@ public class ConversationTests
     }
 
     [Fact]
+    public void Highlights_may_read_pinned_repos_and_are_told_when_they_cannot()
+    {
+        var (g, inner) = NestedQuestion();
+        var app = new MatryoshkaMind.Code.RepoRef("App", @"C:\r\App");
+        Assert.DoesNotContain("read_code_file", Prompts.ExpansionUserMessage(g, inner));
+        g.Turns[0].CodeReposJson = MatryoshkaMind.Code.RepoRef.Write([app]);
+
+        var plain = Prompts.ExpansionUserMessage(g, inner, null, [app]);
+        Assert.Contains("read_code_file", plain);
+        Assert.DoesNotContain("no longer pinned", plain);
+        Assert.EndsWith("Unpack the highlighted phrase now.", plain.TrimEnd()); // the task still comes last
+        Assert.Contains("read_code_file", Prompts.ExpansionUserMessage(g, inner, "Why?", [app]));
+
+        var closed = Prompts.ExpansionUserMessage(g, inner, "Why?", []);
+        Assert.DoesNotContain("read_code_file", closed);
+        Assert.Contains("no longer pinned", closed);
+    }
+
+    [Fact]
     public void Plain_unpack_still_ends_with_the_unpack_instruction()
     {
         var (g, inner) = NestedQuestion();

@@ -33,7 +33,7 @@ public sealed record HighlightResult(Guid AnchorId, Guid PassageId, bool Started
 
 /// <summary>
 /// Orchestrates every model call. Root answers run with tools on the root model; each highlight
-/// spawns an independent, tool-less expansion on the (cheaper, faster) expansion model, in parallel
+/// spawns an independent expansion (tool-less, unless repos are pinned for it to read) on the (cheaper, faster) expansion model, in parallel
 /// up to a configurable limit. Jobs run outside any UI circuit, so they survive navigation.
 /// </summary>
 public sealed partial class Engine(
@@ -132,7 +132,7 @@ public sealed partial class Engine(
         var libraryOn = s.LibraryEnabled && s.LibraryDirectories.Count > 0;
 
         // The chat's chips as they are now, for a regenerate too: what's pinned is what gets read.
-        var repos = RepoRef.Read(g.Session.CodeReposJson).Where(repoCatalog.IsAvailable).ToList();
+        var repos = PinnedRepos(g);
         if (RepoRef.Write(repos) is var reposJson && reposJson != turn.CodeReposJson)
         {
             turn.CodeReposJson = reposJson;
@@ -330,6 +330,10 @@ public sealed partial class Engine(
         }
     }
 
+    /// <summary>The repos a run may read now: the chat's chips, minus any that are no longer available.</summary>
+    private List<RepoRef> PinnedRepos(SessionGraph g) =>
+        RepoRef.Read(g.Session.CodeReposJson).Where(repoCatalog.IsAvailable).ToList();
+
     private async Task RunExpansionAsync(SessionGraph g, Anchor anchor, Passage p, CancellationToken ct)
     {
         await glossary.AllAsync();
@@ -351,13 +355,15 @@ public sealed partial class Engine(
 
         var s = settings.Current;
         var modes = GuidanceModes.Resolve(s.Modes, GuidanceModes.SplitKey(p.ModeIds));
+        var repos = PinnedRepos(g);
         var req = new ClaudeRequest
         {
             Purpose = "expand",
             Model = s.ExpansionModel,
             Effort = s.ExpansionEffort,
             SystemPrompt = Prompts.ExpansionSystem(modes, p.AskText, profile.Read(), glossary.KnownForPrompt(), s.Theme),
-            Prompt = Prompts.ExpansionUserMessage(g, anchor, p.AskText),
+            Prompt = Prompts.ExpansionUserMessage(g, anchor, p.AskText, repos),
+            CodeRepos = repos,
         };
         var r = await StreamIntoAsync(g, p, req, ct);
         if (r is null || p.Status != PassageStatus.Done) return;
