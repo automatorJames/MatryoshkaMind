@@ -1,3 +1,4 @@
+@inject RemoteAccess Remote
 <!DOCTYPE html>
 <html lang="en">
 
@@ -18,7 +19,7 @@
 </head>
 
 <body>
-    <Routes @rendermode="InteractiveServer" />
+    <Routes @rendermode="InteractiveServer" Remote="@(HttpContext is not null && Remote.IsRemote(HttpContext))" />
     <ReconnectModal />
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous" defer></script>
     <script src="@Assets["lib/highlightjs/highlight.min.js"]" defer></script>
@@ -29,3 +30,8 @@
 </body>
 
 </html>
+
+@code {
+    // Rendered statically, per request: whether this page came through the tunnel. Passed to the interactive root.
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+}

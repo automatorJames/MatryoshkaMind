@@ -5,6 +5,7 @@
 @inject LibraryIndex Library
 @inject SummaryWorker Summaries
 @inject IJSRuntime JS
+@inject RemoteAccess RemoteGate
 
 <PageTitle>Settings · MatryoshkaMind</PageTitle>
 
@@ -356,9 +357,63 @@
         }
         @if (profileMsg is not null) { <p class="mm-hint">@profileMsg</p> }
     </section>
+
+    <section class="mm-panel" id="remote">
+        <h2><span class="g">☁</span>Remote access</h2>
+        <p class="mm-hint">Reach MatryoshkaMind from your phone or another computer through a Cloudflare Tunnel. cloudflared connects to <code>http://localhost:@RemoteGate.Port</code>, a port of its own; every request there needs this password (this computer's <code>localhost</code> address never does). Put Cloudflare Access in front too.</p>
+        @if (Remote)
+        {
+            <p class="mm-hint">You're signed in remotely: the password and switching remote access on are set on the computer itself.</p>
+            <div class="mm-row">
+                <button class="mm-btn small ghost" @onclick="RemoteGate.SignOutEverywhere">Sign out every remote session</button>
+                <button class="mm-btn small ghost" @onclick="() => Set(s => s.RemoteAccessEnabled = false)">Turn remote access off</button>
+            </div>
+        }
+        else
+        {
+            <label class="mm-check">
+                <input type="checkbox" checked="@S.RemoteAccessEnabled" @onchange="e => Set(s => s.RemoteAccessEnabled = (bool)e.Value!)" />
+                <span>Allow remote access <Help Text="Off: the remote port turns everyone away, signed in or not" /></span>
+            </label>
+            <div class="mm-field">
+                <span class="lbl">Password <Help Text="@($"At least {RemoteAccess.MinPasswordLength} characters. Setting it signs every remote session out.")" /></span>
+                <form class="mm-row" @onsubmit="SetRemotePassword">
+                    <input class="grow" type="password" autocomplete="new-password" placeholder="@(S.RemotePasswordHash.Length > 0 ? "New password" : "Password")" aria-label="Password" @bind="remotePassword" />
+                    <input class="grow" type="password" autocomplete="new-password" placeholder="Again" aria-label="Password again" @bind="remoteConfirm" />
+                    <button class="mm-btn small" type="submit">@(S.RemotePasswordHash.Length > 0 ? "Change" : "Set")</button>
+                </form>
+                @if (remoteMsg is not null) { <div class="@(remoteOk ? "mm-hint" : "mm-warn")">@remoteMsg</div> }
+            </div>
+            <div class="mm-row">
+                <span class="mm-hint">
+                    @if (!S.RemoteAccessEnabled) { <text>Off.</text> }
+                    else if (S.RemotePasswordHash.Length == 0) { <text>On, but shut until a password is set.</text> }
+                    else { <text>On: remote visitors can sign in.</text> }
+                </span>
+                @if (S.RemotePasswordHash.Length > 0)
+                {
+                    <button class="mm-btn small ghost" @onclick="RemoteGate.SignOutEverywhere">Sign out every remote session</button>
+                }
+            </div>
+        }
+    </section>
 </div>
 
 @code {
+    [CascadingParameter(Name = "Remote")] private bool Remote { get; set; }
+    private string remotePassword = "", remoteConfirm = "";
+    private string? remoteMsg;
+    private bool remoteOk;
+
+    private void SetRemotePassword()
+    {
+        if (Remote) return;
+        var error = RemoteGate.SetPassword(remotePassword, remoteConfirm);
+        remoteOk = error is null;
+        remoteMsg = error ?? "Saved. Remote sessions were signed out.";
+        if (remoteOk) remotePassword = remoteConfirm = "";
+    }
+
     private AppSettings S => Settings.Current;
     private string newDir = "", newExt = "", exclusions = "", profile = "", savedProfile = "";
     private string newCodeDir = "", codeExclusions = "";

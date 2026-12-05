@@ -388,6 +388,7 @@ window.mm = (() => {
   }
 
   function dockModes() { return Object.keys(modeInfo).filter(m => m !== "ask"); }
+  function canAsk() { return "ask" in modeInfo; } // modeInfo holds the enabled modes
 
   function dockKeyCell(m) {
     if (ctrlKeyable(m)) return nonCtrl(hotkeys[m]).map(k => `<kbd>${esc(prettyKey(k))}</kbd>`).join("<i>+</i>");
@@ -730,6 +731,80 @@ window.mm = (() => {
     return false;
   }
 
+  // ---------------------------------------------------------------- touch
+  // Phones and tablets select with a long press and drag handles: there's no mouse-up ending a drag and no key to
+  // hold. So when a touch selection settles inside an answer, a bar along the bottom offers the modes as buttons.
+  // It keeps the phrase it was opened for: tapping the bar may clear the page's selection before the tap lands.
+
+  let lastPointer = "mouse";
+  let touchBar = null, touchInfo = null, touchTimer = null, touchBusy = false;
+
+  function initTouch() {
+    document.addEventListener("pointerdown", e => {
+      lastPointer = e.pointerType;
+      if (touchBar?.contains(e.target)) { touchBusy = true; return; }
+      if (touchBar) hideTouchBar();
+    }, true);
+    document.addEventListener("pointerup", () => { setTimeout(() => { touchBusy = false; }, 0); }, true);
+    document.addEventListener("pointercancel", () => { touchBusy = false; }, true);
+    document.addEventListener("selectionchange", () => {
+      if (lastPointer !== "touch" || askBox) return;
+      clearTimeout(touchTimer);
+      touchTimer = setTimeout(updateTouchBar, 300);
+    });
+  }
+
+  function updateTouchBar() {
+    if (touchBusy || askBox) return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) { if (touchBar) hideTouchBar(); return; }
+    const d = describeSelection(sel.getRangeAt(0));
+    if (!d) { if (touchBar) hideTouchBar(); return; }
+    touchInfo = d.info;
+    paintPreview(d.range);
+    showTouchBar();
+  }
+
+  function showTouchBar() {
+    if (!touchBar) {
+      touchBar = document.createElement("div");
+      touchBar.className = "mm-touchbar";
+      touchBar.addEventListener("click", touchBarClick);
+      document.body.appendChild(touchBar);
+    }
+    const phrase = touchInfo.text.length > 48 ? touchInfo.text.slice(0, 48) + "…" : touchInfo.text;
+    const chip = m => `<button data-mode="${esc(m)}" title="${esc(modeInfo[m]?.desc ?? "")}"><span class="g">${esc(modeInfo[m]?.glyph ?? "")}</span>${esc(modeLabel(m))}</button>`;
+    touchBar.innerHTML =
+      `<div class="mm-touchbar-head"><span>Unpack <b></b></span><button data-act="close" aria-label="Close">✕</button></div>`
+      + `<div class="mm-touchbar-modes"><button data-act="simple" class="main">Explain simply</button>`
+      + (canAsk() ? `<button data-act="ask" class="main">Ask…</button>` : "")
+      + dockModes().map(chip).join("") + `</div>`;
+    touchBar.querySelector("b").textContent = "“" + phrase + "”";
+    touchBar.classList.add("on");
+  }
+
+  function hideTouchBar() {
+    touchBar?.classList.remove("on");
+    touchInfo = null;
+    paintPreview(null);
+  }
+
+  async function touchBarClick(e) {
+    const btn = e.target.closest?.("button");
+    const info = touchInfo;
+    if (!btn || !info) return;
+    touchBusy = false;
+    hideTouchBar();
+    window.getSelection()?.removeAllRanges();
+    if (btn.dataset.act === "close") return;
+    if (btn.dataset.act === "ask") {
+      paintPreview(null);
+      openAsk(info, 12, 40, false);
+      return;
+    }
+    await sendHighlight(info, btn.dataset.mode ? [btn.dataset.mode] : [], null);
+  }
+
   // ---------------------------------------------------------------- init
 
   function init(ref, keys, info, cancelSeconds, twoStepFlow) {
@@ -858,6 +933,8 @@ window.mm = (() => {
       }
       if (!started) { paintPreview(null); return; }
       const sel = window.getSelection();
+      // A tap (touch makes a mouse-up of it) never sends a highlight: touch selections go through the touch bar.
+      if (lastPointer === "touch" && sel && !sel.isCollapsed) return;
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
         const hit = hitTest(e.clientX, e.clientY, anchorItems, e.target.closest?.("[data-block]"));
         if (hit) {
@@ -889,6 +966,8 @@ window.mm = (() => {
         dotnet?.invokeMethodAsync("OnDocClick", +doc.dataset.doc);
       }
     });
+
+    initTouch();
 
     window.addEventListener("message", e => {
       const d = e.data;

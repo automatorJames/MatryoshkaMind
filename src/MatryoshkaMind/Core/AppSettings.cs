@@ -67,6 +67,13 @@ public sealed class AppSettings
     /// <summary>Cost-weighted tokens per local day (same weighting as the usage bar).</summary>
     public int AiSummaryDailyTokenBudget { get; set; } = 150_000;
 
+    // ---- remote access (Cloudflare Tunnel; see RemoteAccess) --------------------
+    public bool RemoteAccessEnabled { get; set; }
+    /// <summary>PBKDF2 hash of the remote password; empty = none set, so remote access stays shut.</summary>
+    public string RemotePasswordHash { get; set; } = "";
+    /// <summary>Bumped to sign every remote session out (sign-in cookies carry the value they were issued under).</summary>
+    public int RemoteSessionEpoch { get; set; }
+
     // ---- misc ---------------------------------------------------------------
     public bool SidebarCollapsed { get; set; }
     public bool TreeMapOpen { get; set; } = true;

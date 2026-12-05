@@ -1,10 +1,14 @@
 @implements IDisposable
 @inherits LayoutComponentBase
 @inject SettingsService Settings
+@inject NavigationManager Nav
 
 <ThemeStyle Palette="Settings.Current.Theme" />
 
-<div class="mm-app @(Settings.Current.SidebarCollapsed ? "sidebar-collapsed" : "")">
+<div class="mm-app @(Settings.Current.SidebarCollapsed ? "sidebar-collapsed" : "") @(navOpen ? "nav-open" : "")">
+    @* On a narrow screen the sidebar is a drawer: this opens it, and the scrim (or going anywhere) closes it. *@
+    <button class="mm-icon-btn mm-nav-toggle" title="Sessions and pages" aria-label="Menu" @onclick="() => navOpen = !navOpen">☰</button>
+    <div class="mm-nav-scrim" @onclick="() => navOpen = false"></div>
     <Sidebar />
     <main class="mm-main">
         @Body
@@ -17,7 +21,26 @@
 </div>
 
 @code {
-    protected override void OnInitialized() => Settings.Changed += OnSettings;
+    private bool navOpen;
+
+    protected override void OnInitialized()
+    {
+        Settings.Changed += OnSettings;
+        Nav.LocationChanged += OnLocation;
+    }
+
     private void OnSettings(AppSettings _) => InvokeAsync(StateHasChanged);
-    public void Dispose() => Settings.Changed -= OnSettings;
+
+    private void OnLocation(object? _, LocationChangedEventArgs e)
+    {
+        if (!navOpen) return;
+        navOpen = false;
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        Settings.Changed -= OnSettings;
+        Nav.LocationChanged -= OnLocation;
+    }
 }

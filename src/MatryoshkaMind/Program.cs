@@ -4,6 +4,7 @@ using MatryoshkaMind.Components;
 using MatryoshkaMind.Core;
 using MatryoshkaMind.Data;
 using MatryoshkaMind.Library;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.EntityFrameworkCore;
@@ -22,10 +23,12 @@ builder.Services.AddWindowsService(o => o.ServiceName = "MatryoshkaMind"); // no
 builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(10));
 
 // Local, single-user app: loopback only. The service passes --urls; a dev run gets launchSettings' URL;
-// otherwise MM_PORT or 5217.
+// otherwise MM_PORT or 5217. A second loopback port is for the Cloudflare tunnel, behind a sign-in (RemoteAccess).
 var port = Environment.GetEnvironmentVariable("MM_PORT") is { Length: > 0 } p ? p : "5217";
-if (string.IsNullOrEmpty(builder.Configuration["urls"]))
-    builder.WebHost.UseUrls($"http://localhost:{port}");
+var localUrls = builder.Configuration["urls"] is { Length: > 0 } configured ? configured : $"http://localhost:{port}";
+var remotePort = RemoteAccess.ResolvePort(builder.Environment.IsDevelopment());
+builder.WebHost.UseUrls($"{localUrls};http://localhost:{remotePort}");
+builder.Services.AddSingleton(new RemotePort(remotePort));
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents(o => o.DetailedErrors = builder.Environment.IsDevelopment());
@@ -34,6 +37,11 @@ var paths = new AppPaths(builder.Environment.IsDevelopment());
 paths.AcquireInstanceLock();
 builder.Services.AddSingleton(paths);
 builder.Services.AddSingleton<SettingsService>();
+// Kept with the app's data, so remote sign-ins survive restarts and publishes.
+builder.Services.AddDataProtection()
+    .SetApplicationName("MatryoshkaMind")
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(paths.Root, "keys")));
+builder.Services.AddSingleton<RemoteAccess>();
 builder.Services.AddDbContextFactory<MmDb>((sp, o) =>
     o.UseSqlite($"Data Source={sp.GetRequiredService<AppPaths>().AppDb}"));
 
@@ -69,6 +77,9 @@ await app.Services.GetRequiredService<SessionStore>().InitializeAsync();
 
 if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
+// Requests through the tunnel (the remote port) must be signed in; local ones pass straight through.
+var remote = app.Services.GetRequiredService<RemoteAccess>();
+app.Use((ctx, next) => remote.GateAsync(ctx, () => next(ctx)));
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 
 // The MCP endpoint is for our own spawned Claude processes only.
@@ -115,7 +126,8 @@ app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Lifetime.ApplicationStarted.Register(() =>
 {
     var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses;
-    var address = addresses?.FirstOrDefault() ?? $"http://localhost:{port}";
+    // Our Claude processes reach the MCP endpoint on the local port; the remote one refuses it.
+    var address = addresses?.FirstOrDefault(a => !a.EndsWith($":{remotePort}")) ?? $"http://localhost:{port}";
     app.Services.GetRequiredService<McpEndpoint>().Configure(address);
 });
 

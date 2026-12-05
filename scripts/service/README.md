@@ -8,7 +8,7 @@ A Release build running as a Windows service and serving **http://localhost:5217
 | Service | `MatryoshkaMind`, running as you, starting with Windows |
 | Data | `%LOCALAPPDATA%\MatryoshkaMind\`: sessions, glossary, settings, the library index, the About-me profile |
 | Settings | Everything in the app's Settings page; only `--urls` is on the service's command line |
-| Network | localhost only (no firewall rule): it reads your files and drives Claude as you, so it never listens on the network |
+| Network | localhost only (no firewall rule): it reads your files and drives Claude as you, so it never listens on the network. A second localhost port, 5219, is for the Cloudflare tunnel and needs a password ([Remote access](#remote-access)) |
 | Log | the Application event log, source `MatryoshkaMind` |
 
 It runs as your account rather than a service account: it drives Claude Code with your Claude sign-in
@@ -47,3 +47,26 @@ gives up without changing anything if they're still going; `-Force` publishes an
   can't open desktop apps on your screen.
 - Uninstall: `uninstall-service.ps1` (elevated), then delete `C:\MatryoshkaMind` if you're done with it. Your data in
   `%LOCALAPPDATA%\MatryoshkaMind` stays.
+
+## Remote access
+
+Reach the service from your phone or another computer through a **Cloudflare Tunnel**, the same tunnel (and cloudflared service) as GenolythExternal, with **Cloudflare Access** in front as an outer gate. Same instance, same data: there's nothing extra to install here.
+
+```
+browser ──https──▶ Cloudflare (Access: email PIN) ──tunnel──▶ cloudflared ──▶ http://localhost:5219 (password)
+```
+
+- The service listens on two loopback ports: **5217**, yours, which never asks for anything, and **5219**, the tunnel's, where every request needs a sign-in. Which port a request arrives on is the whole test, so nothing a visitor sends can make a tunnel request look local. (A development run uses 5218 and 5220; `MM_REMOTE_PORT` overrides.)
+- Turn it on in **Settings → Remote access** on this computer: tick *Allow remote access* and set a password (12 characters or more). Until both are done, 5219 turns everyone away. The password and the switch can only be set locally; signed in remotely, you can only switch remote access off or sign every remote session out.
+- A sign-in lasts 30 days. Changing the password, or *Sign out every remote session*, ends them all. Five wrong passwords from one address lock it out for 15 minutes.
+- The tools our Claude processes use (`/mcp`) are never served on 5219.
+
+### In Cloudflare
+
+1. **Public hostname**: Zero Trust → Networks → Tunnels → the existing tunnel (GenolythExternal's) → Edit → **Public Hostname** → *Add a public hostname*: a subdomain such as `mind`, your domain, service type **HTTP**, URL `localhost:5219`. WebSockets (which the live UI runs over) are on by default.
+2. **Access**: Zero Trust → Access → Applications → *Add an application* → **Self-hosted**: application domain `mind.<your domain>`, identity provider One-time PIN, and a policy: **Allow**, include **Emails** → your own address only.
+3. **Caching** (optional): your domain → Caching → Cache Rules: hostname equals `mind.<your domain>` → **Bypass cache**.
+
+### On a phone
+
+The layout narrows to one column, with the sessions list behind ☰. To unpack a phrase, long-press to select it (drag the handles to adjust), and a bar along the bottom offers *Explain simply*, *Ask…* and every mode; tap one. Tap an unpacked phrase to fold or unfold its card.

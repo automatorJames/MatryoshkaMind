@@ -13,7 +13,7 @@ dotnet run --project src/MatryoshkaMind
 
 Everything is configured in the app (**Settings**), not in config files. State lives in `%LOCALAPPDATA%\MatryoshkaMind` (a development run uses `MatryoshkaMind.Dev` on port 5218; override with `MM_DATA_DIR` / `MM_PORT`).
 
-To run it as a Windows service (published Release build on http://localhost:5217, starting with Windows), see [scripts/service/README.md](scripts/service/README.md).
+To run it as a Windows service (published Release build on http://localhost:5217, starting with Windows), see [scripts/service/README.md](scripts/service/README.md). It can also be reached from your phone through a Cloudflare Tunnel, behind a password: [Remote access](scripts/service/README.md#remote-access).
 
 ## Using it
 

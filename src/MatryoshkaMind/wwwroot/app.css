@@ -238,17 +238,22 @@ kbd {
 .mm-side-link .i.code, .mm-panel h2 .g.code { font: 600 .72rem var(--mono); letter-spacing: -.08em; }
 .mm-side-link:hover, .mm-side-link.active { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
 
-.sidebar-collapsed .mm-brand-name,
-.sidebar-collapsed .mm-brand-dolls .doll:not(:first-child),
-.sidebar-collapsed .mm-new-btn .lbl,
-.sidebar-collapsed .mm-search,
-.sidebar-collapsed .mm-sessions,
-.sidebar-collapsed .mm-side-link .lbl { display: none; }
-.sidebar-collapsed .mm-brand { flex-direction: column; }
-.sidebar-collapsed .mm-new-btn { justify-content: center; padding: .6rem 0; }
-.sidebar-collapsed .mm-sidebar { padding: 14px 8px; }
-.sidebar-collapsed .mm-side-links { margin-top: auto; }
-.sidebar-collapsed .mm-side-link { justify-content: center; }
+button.mm-side-link { border: none; background: none; width: 100%; text-align: left; }
+
+/* Collapsing is for wide screens; a narrow one gets the sidebar as a drawer instead (see the end). */
+@media (min-width: 761px) {
+    .sidebar-collapsed .mm-brand-name,
+    .sidebar-collapsed .mm-brand-dolls .doll:not(:first-child),
+    .sidebar-collapsed .mm-new-btn .lbl,
+    .sidebar-collapsed .mm-search,
+    .sidebar-collapsed .mm-sessions,
+    .sidebar-collapsed .mm-side-link .lbl { display: none; }
+    .sidebar-collapsed .mm-brand { flex-direction: column; }
+    .sidebar-collapsed .mm-new-btn { justify-content: center; padding: .6rem 0; }
+    .sidebar-collapsed .mm-sidebar { padding: 14px 8px; }
+    .sidebar-collapsed .mm-side-links { margin-top: auto; }
+    .sidebar-collapsed .mm-side-link { justify-content: center; }
+}
 
 /* -------------------------------------------------------------- buttons */
 
@@ -1427,3 +1432,83 @@ a.mm-key.more:hover { border-color: color-mix(in srgb, var(--gold) 40%, transpar
 .c4 { --cc: var(--rose); }
 .c5 { --cc: var(--cobalt); }
 .c6 { --cc: var(--jade); }
+
+/* ------------------------------------------------------- touch and phones */
+
+/* Touch: the touch bar, for unpacking a selected phrase (no keys to hold, no mouse-up to end a drag). */
+.mm-touchbar {
+    position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 1003;
+    padding: 8px 8px 10px;
+    border-radius: 16px;
+    background: color-mix(in oklab, var(--surface3) 97%, transparent);
+    border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+    box-shadow: 0 18px 40px -12px rgba(0, 0, 0, .9);
+    backdrop-filter: blur(6px);
+    user-select: none; -webkit-user-select: none;
+    display: none;
+}
+.mm-touchbar.on { display: block; animation: mm-pop .2s cubic-bezier(.3, 1.6, .5, 1) both; }
+.mm-touchbar-head { display: flex; align-items: center; gap: 8px; margin: 0 2px 8px 6px; font-size: .8rem; color: var(--muted); }
+.mm-touchbar-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-touchbar-head b { font-family: var(--serif); font-style: italic; font-weight: 500; color: var(--gold); }
+.mm-touchbar-head button { border: none; background: none; color: var(--muted); padding: 2px 8px; font-size: 1rem; }
+.mm-touchbar-modes { display: flex; flex-wrap: wrap; gap: 6px; max-height: 38vh; overflow-y: auto; }
+.mm-touchbar-modes button {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: .4rem .7rem; border-radius: 999px;
+    border: 1px solid var(--line2); background: color-mix(in srgb, var(--text) 4%, transparent);
+    font-size: .85rem; color: var(--text);
+}
+.mm-touchbar-modes button .g { color: var(--gold); }
+.mm-touchbar-modes button.main { border-color: color-mix(in srgb, var(--gold) 55%, transparent); background: color-mix(in srgb, var(--gold) 14%, transparent); font-weight: 600; }
+
+/* No hover on touch screens: show what hovering would have revealed. */
+@media (hover: none) {
+    .mm-sess-actions { display: flex; }
+    .mm-q-edit, .mm-turn-actions, .mm-card-actions { opacity: 1; }
+    .mm-help:focus .mm-help-tip { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+    .mm-composer-hint { display: none; }
+}
+
+.mm-nav-toggle, .mm-nav-scrim { display: none; }
+
+/* Phones: one column; the sidebar is a drawer behind the ☰ button. Usable rather than tailored. */
+@media (max-width: 760px) {
+    .mm-app, .mm-app.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); height: 100dvh; }
+    .mm-main, .mm-chat, .mm-page { height: 100dvh; }
+    .mm-sidebar {
+        position: fixed; top: 0; bottom: 0; left: 0; z-index: 1100;
+        width: min(300px, 86vw);
+        background: var(--surface2);
+        transform: translateX(-102%); transition: transform .22s ease;
+    }
+    .nav-open .mm-sidebar { transform: none; box-shadow: 0 0 40px rgba(0, 0, 0, .7); }
+    .mm-collapse-btn { display: none; }
+    .mm-nav-toggle {
+        display: flex; align-items: center; justify-content: center;
+        position: fixed; top: 8px; left: 8px; z-index: 1050;
+        width: 38px; height: 38px; font-size: 1.15rem;
+        background: color-mix(in srgb, var(--surface2) 90%, transparent);
+    }
+    .nav-open .mm-nav-scrim { display: block; position: fixed; inset: 0; z-index: 1090; background: rgba(0, 0, 0, .55); }
+
+    .mm-topbar { flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px 8px 54px; min-height: 54px; }
+    .mm-model-pickers { flex-wrap: wrap; gap: 6px; }
+    .mm-picker span { display: none; }
+    .mm-column { padding: 16px 12px 40px; }
+    .mm-dock { padding: 0 8px 6px; }
+    .mm-question { max-width: 100%; }
+    .mm-card .mm-card { margin-left: 4px; }
+    .mm-page { padding: 58px 14px 60px; }
+    .mm-grid { grid-template-columns: minmax(0, 1fr); }
+    .mm-usage { font-size: .66rem; }
+    .mm-usage .seg { padding: 0 6px; }
+    /* Highlight modes: glyph and name on one line, keys and actions wrapping beneath. */
+    .mm-mode-row { grid-template-columns: 26px minmax(0, 1fr); gap: 6px 10px; padding: 8px; }
+    .mm-mode-row > .keys, .mm-mode-row > .mm-mode-actions { grid-column: 2; flex-wrap: wrap; }
+    .mm-mode-edit { padding: 4px 8px 12px; }
+    .mm-mode-fields { grid-template-columns: 70px minmax(0, 1fr); }
+    .mm-mode-fields > :last-child { grid-column: 1 / -1; }
+    /* iOS zooms into any field under 16px when it's focused. */
+    input, select, textarea { font-size: 16px; }
+}

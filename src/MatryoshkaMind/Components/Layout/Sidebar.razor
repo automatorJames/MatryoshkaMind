@@ -59,10 +59,16 @@
         <NavLink href="/library" class="mm-side-link"><span class="i">▥</span><span class="lbl">Library</span></NavLink>
         <NavLink href="/code" class="mm-side-link"><span class="i code">&lt;/&gt;</span><span class="lbl">Code</span></NavLink>
         <NavLink href="/settings" class="mm-side-link"><span class="i">✺</span><span class="lbl">Settings</span></NavLink>
+        @if (Remote)
+        {
+            @* A server endpoint, not a page: a full navigation, past the router. *@
+            <button class="mm-side-link" onclick="location.assign('@RemoteAccess.SignOutPath')"><span class="i">⏻</span><span class="lbl">Sign out</span></button>
+        }
     </footer>
 </aside>
 
 @code {
+    [CascadingParameter(Name = "Remote")] private bool Remote { get; set; }
     private List<Session> sessions = [];
     private string search = "";
     private Guid? currentId;
