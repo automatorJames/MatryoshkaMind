@@ -151,7 +151,20 @@ public sealed class RemoteAccess
     /// </summary>
     public async Task GateAsync(HttpContext ctx, Func<Task> next)
     {
-        if (!IsRemote(ctx)) { await next(); return; }
+        if (!IsRemote(ctx))
+        {
+            // The local port answers only to localhost names, so a web page can't reach it by pointing a domain of
+            // its own at 127.0.0.1 (DNS rebinding). The remote port takes the tunnel's public hostname instead, and
+            // the sign-in guards it.
+            if (!IsLocalHostName(ctx.Request.Host.Host))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await ctx.Response.WriteAsync("Bad Request - Invalid Hostname");
+                return;
+            }
+            await next();
+            return;
+        }
 
         ctx.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
         ctx.Response.Headers["Referrer-Policy"] = "same-origin";
@@ -230,6 +243,9 @@ public sealed class RemoteAccess
         ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
         await SignInPage(ctx, back, "That isn't the password.");
     }
+
+    internal static bool IsLocalHostName(string host) =>
+        host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host is "127.0.0.1" or "[::1]" or "::1";
 
     /// <summary>Only a path on this site: never somewhere else (an open redirect).</summary>
     internal static string SafeReturn(string? r) =>

@@ -33,4 +33,15 @@ public class RemoteAccessTests
     [InlineData("/redirect?to=https://evil.example", "/")]
     public void Sign_in_returns_only_to_a_path_on_this_site(string? r, string expected) =>
         Assert.Equal(expected, RemoteAccess.SafeReturn(r));
+
+    [Theory]
+    [InlineData("localhost", true)]
+    [InlineData("LOCALHOST", true)]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("[::1]", true)]
+    [InlineData("matryoshka.goofy.tools", false)]
+    [InlineData("localhost.evil.example", false)]
+    [InlineData("", false)]
+    public void The_local_port_answers_only_to_localhost_names(string host, bool ok) =>
+        Assert.Equal(ok, RemoteAccess.IsLocalHostName(host));
 }
